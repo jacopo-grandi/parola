@@ -6,8 +6,8 @@ from parola.asr.mlx_whisper_backend import carried_prompt
 
 def test_load_and_prompt(tmp_path):
     f = tmp_path / "g.txt"
-    f.write_text("# comment\nLED\n\nbaking soda\nLED\nOrto-Lab\n")
-    assert glossary.load(f) == ["LED", "baking soda", "Orto-Lab"]
+    f.write_text("# comment\nLED\n\nbaking soda\nLED\nFibonacci\n")
+    assert glossary.load(f) == ["LED", "baking soda", "Fibonacci"]
     assert glossary.prompt_text(["LED", "baking soda"]) == "LED, baking soda."
     assert glossary.prompt_text([]) is None
     assert glossary.load(tmp_path / "missing.txt") == []

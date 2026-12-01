@@ -71,8 +71,8 @@ def test_verbs_and_generic_nouns_do_not_name_a_call():
 
 
 def test_a_doubtful_word_said_once_is_left_out_but_a_repeated_one_counts():
-    once = call("parliamo di Ortolab oggi", "il concime", "il concime", doubtful={"Ortolab"})
-    assert "Ortolab" not in " ".join(texts(once))
+    once = call("parliamo di Fibonaci oggi", "il concime", "il concime", doubtful={"Fibonaci"})
+    assert "Fibonaci" not in " ".join(texts(once))
     lines = ["il mulching sale"] * 3
     repeated = call(*lines, doubtful={"mulching"})
     assert "mulching" in " ".join(texts(repeated))
