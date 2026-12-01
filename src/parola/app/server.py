@@ -27,6 +27,7 @@ from pydantic import BaseModel, ValidationError
 from parola import editing
 from parola.app.export import FORMATS, project_zip, safe_stem, to_markdown
 from parola.app.projects import ProjectError, Projects
+from parola.app.terms import TermError, TermList
 from parola.asr import release_models
 from parola.audio import channel_file
 from parola.audio.loudness import channel_loudness
@@ -60,8 +61,12 @@ def _check(name: str) -> str:
     return name
 
 
-def summary(folder: Path, name: str, t: Transcript | None = None) -> dict:
+def summary(folder: Path, name: str, t: Transcript | None = None,
+            hinted: list[tuple[int, int, int, str]] | None = None) -> dict:  # fmt: skip
+    """The call as the list shows it. ``hinted``: spans that sound like a glossary term
+    (``learned.hints``), counted with the doubtful words still to review."""
     t = t or Transcript.load(folder / f"{name}.json")
+    extra = {(si, k) for si, i, j, _ in hinted or [] for k in range(i, j)}
     words = [w for s in t.segments for w in s.words]
     capture_path = folder / f"{name}.capture.json"
     capture = json.loads(capture_path.read_text()) if capture_path.exists() else {}
@@ -77,7 +82,8 @@ def summary(folder: Path, name: str, t: Transcript | None = None) -> dict:
         "segments": len(t.segments),
         "words": len(words),
         "doubtful": sum(w.doubtful for w in words),
-        "to_review": len(editing.doubt_runs(t)),  # runs of doubtful words, as the UI counts them
+        # Runs of doubtful words, as the UI counts them, glossary hints included.
+        "to_review": len(editing.doubt_runs(t, extra)),
         "checked": sum(w.checked for w in words),
         "edits": len(t.edits),
         "model": t.metadata.model,
@@ -129,6 +135,10 @@ class RecordRequest(BaseModel):
     lang: str | None = None
     mic: bool = True
     system: bool = True
+
+
+class TermText(BaseModel):
+    text: str
 
 
 class Rename(BaseModel):
@@ -492,22 +502,97 @@ def create_app(folder: Path, session: RecordingSession | None = None,
             cache[path] = (mtime, Transcript.load(path))
         return cache[path][1]
 
-    learned: dict = {"sig": None, "terms": {}}
+    # ------------------------------------------------ glossary (decisions 0025, 0061)
+
+    terms_file = TermList(folder)
+    learned: dict = {"sig": None, "terms": {}, "glossary": {}}
+    hint_cache: dict[str, tuple[tuple, list]] = {}
+
+    def glossary() -> tuple[tuple, dict]:
+        """(signature, terms): learned from the calls' edit logs, less the dismissed ones, plus
+        the ones the person wrote. Recomputed when a call or the glossary file changes."""
+        from parola.learned import combine, learn
+
+        paths = [folder / f"{n}.json" for n in recordings(folder)]
+        calls = tuple((p.name, p.stat().st_mtime) for p in paths)
+        sig = (calls, terms_file.signature())
+        if sig != learned["sig"]:
+            if calls != (learned["sig"] or ((), None))[0]:
+                loaded = []
+                for p in paths:
+                    with contextlib.suppress(Exception):  # one unreadable call teaches nothing
+                        loaded.append(cached(p))
+                learned["terms"] = learn(loaded)
+            learned["glossary"] = combine(learned["terms"], *terms_file.read())
+            learned["sig"] = sig
+        return sig, learned["glossary"]
+
+    def hinted(name: str, t: Transcript) -> list[tuple[int, int, int, str]]:
+        """Spans of ``name`` that sound like a glossary term; cached per call and glossary."""
+        from parola.learned import hints
+
+        path = folder / f"{name}.json"
+        sig = (path.stat().st_mtime if path.exists() else None, glossary()[0])
+        if name not in hint_cache or hint_cache[name][0] != sig:
+            hint_cache[name] = (sig, hints(t, glossary()[1]))
+        return hint_cache[name][1]
+
+    def call_row(name: str) -> dict:
+        """``summary`` with the glossary hints counted; degraded if the call does not load."""
+        try:
+            t = cached(folder / f"{name}.json")
+            return summary(folder, name, t, hinted(name, t))
+        except Exception:
+            return summary_or_broken(folder, name)
 
     @app.get("/api/suggestions")
     def suggestions(text: str) -> list[dict]:
-        """Terms learned from the person's own corrections that ``text`` may be (decision 0025).
-        Read from the calls' edit logs, recomputed when a call changes."""
+        """Glossary terms that ``text`` may be (decisions 0025, 0061)."""
         from dataclasses import asdict
 
-        from parola.learned import learn, suggest
+        from parola.learned import suggest
 
-        paths = [folder / f"{n}.json" for n in recordings(folder)]
-        sig = tuple((p.name, p.stat().st_mtime) for p in paths)
-        if sig != learned["sig"]:
-            learned["terms"] = learn([cached(p) for p in paths])
-            learned["sig"] = sig
-        return [asdict(s) for s in suggest(text, learned["terms"])]
+        return [asdict(s) for s in suggest(text, glossary()[1])]
+
+    @app.get("/api/glossary")
+    def glossary_list() -> dict:
+        """The glossary page: the terms in use, and those corrected once, to confirm."""
+        from parola.app.projects import sort_key
+        from parola.learned import usable
+
+        def rows(terms) -> list[dict]:
+            out = [
+                {"text": t.text, "added": t.added, "count": t.count,
+                 "heard": [h for h, _ in t.heard.most_common() if h]}
+                for t in terms
+            ]  # fmt: skip
+            return sorted(out, key=lambda r: sort_key(r["text"]))
+
+        terms = list(glossary()[1].values())
+        return {"terms": rows(t for t in terms if usable(t)),
+                "proposals": rows(t for t in terms if not usable(t))}  # fmt: skip
+
+    @app.post("/api/glossary")
+    def glossary_add(term: TermText) -> dict:
+        try:
+            terms_file.add(term.text)
+        except TermError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return glossary_list()
+
+    @app.post("/api/glossary/remove")
+    def glossary_remove(term: TermText) -> dict:
+        from parola.learned import _letters
+
+        key = _letters(term.text)
+        known = glossary()[1].get(key)
+        if known is None:
+            raise HTTPException(status_code=404, detail="no such term")
+        try:
+            terms_file.remove(known.text, learned=key in learned["terms"])
+        except TermError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return glossary_list()
 
     @app.get("/api/search")
     def search(q: str, limit: int = 3) -> list[dict]:
@@ -534,8 +619,7 @@ def create_app(folder: Path, session: RecordingSession | None = None,
     @app.get("/api/recordings")
     def list_recordings() -> list[dict]:
         member = projects.membership()
-        out = [{**summary_or_broken(folder, n), "project": member.get(n)}
-               for n in recordings(folder)]  # fmt: skip
+        out = [{**call_row(n), "project": member.get(n)} for n in recordings(folder)]
         return sorted(out, key=lambda r: r["started_at"], reverse=True)
 
     @app.get("/api/recordings/{name}")
@@ -546,8 +630,14 @@ def create_app(folder: Path, session: RecordingSession | None = None,
             data = json.loads(path.read_text(encoding="utf-8"))
             # Degraded summary when the transcript does not validate: the raw segments are
             # still readable and the audio playable.
-            data["summary"] = summary_or_broken(folder, name)
+            data["summary"] = call_row(name)
             data["provisional"] = None
+            # Words that sound like a glossary term (decision 0061): shown as doubtful, with
+            # the term to suggest. Only in this response: the file on disk is never touched.
+            with contextlib.suppress(Exception):
+                for si, i, j, term in hinted(name, cached(path)):
+                    for w in data["segments"][si]["words"][i:j]:
+                        w["doubtful"], w["hint"] = True, term
         elif preview := session.provisional(name):
             # Still being transcribed: the text so far, read-only (decision 0031). The edit
             # endpoints read the file on disk, which does not exist yet.

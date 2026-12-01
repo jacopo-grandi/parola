@@ -19,13 +19,17 @@ class EditError(ValueError):
     pass
 
 
-def doubt_runs(t: Transcript) -> list[tuple[int, int, int]]:
-    """(segment, start, end) of each run of consecutive doubtful words still to review."""
+def doubt_runs(
+    t: Transcript, extra: set[tuple[int, int]] | None = None
+) -> list[tuple[int, int, int]]:
+    """(segment, start, end) of each run of consecutive doubtful words still to review.
+    ``extra``: (segment, word) pairs to review as well (glossary hints, decision 0061)."""
+    extra = extra or set()
     runs = []
     for si, seg in enumerate(t.segments):
         start = None
         for wi, w in enumerate([*seg.words, None]):
-            if w is not None and w.doubtful:
+            if w is not None and (w.doubtful or (si, wi) in extra):
                 start = wi if start is None else start
             elif start is not None:
                 runs.append((si, start, wi))

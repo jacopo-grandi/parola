@@ -303,16 +303,21 @@ def cmd_speakers(args) -> int:
 
 
 def cmd_glossary(args) -> int:
-    """What the app has learned from the corrections in the calls (decision 0025)."""
-    from parola.learned import MIN_CORRECTIONS, load_terms
+    """The glossary of the calls in ``--dir``: the terms written in the app's Glossario page and
+    those learned from corrections, less the dismissed ones (decisions 0025, 0061)."""
+    from parola.app.terms import TermList
+    from parola.learned import MIN_CORRECTIONS, combine, load_terms
 
-    terms = sorted(load_terms(args.dir).values(), key=lambda t: (-t.count, t.text.lower()))
+    terms = combine(load_terms(args.dir), *TermList(args.dir).read()).values()
+    terms = sorted(terms, key=lambda t: (not t.added, -t.count, t.text.lower()))
     if not terms:
-        print("nothing learned yet: corrections of names, acronyms and rare words are kept")
+        print("empty: add terms in the app's Glossario page, or correct names, acronyms and "
+              "rare words in the calls")  # fmt: skip
         return 0
     for t in terms:
         heard = ", ".join(f"{h} ({n})" for h, n in t.heard.most_common())
         state = "suggested" if t.count >= MIN_CORRECTIONS else f"after {MIN_CORRECTIONS}"
+        state = "added" if t.added else state
         print(f"{t.text:24} {t.count:>3}x  {state:10}  heard as: {heard}")
     return 0
 

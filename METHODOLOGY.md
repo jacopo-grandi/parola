@@ -169,20 +169,27 @@ person wrote (`text`), where, and its kind (correction, confirmation, voice chan
 untouched output is kept next to it as `<name>.asr.json`. So each reviewed call adds pairs of
 "what the model heard" and "what was said", and labels its flags as right or wrong.
 
-Today this corpus feeds a personal glossary:
+Today this corpus feeds a personal glossary, together with the terms the person writes in the
+app's Glossario page:
 
 | Step | Rule | Parameter |
 |---|---|---|
-| Which corrections | Only terms: a name or acronym (a capital inside the word, or all capitals with two letters or more), a word with digits or a hyphen, or a word rare in the language of its sentence; case and punctuation changes are ignored | rare: Zipf < 3.5 (wordfreq); up to 4 words |
-| When it is learned | After the same term was corrected that many times: once may be a slip | 2 corrections |
-| When it is suggested | When the person opens a doubtful word: first the terms whose misheard form it is exactly ("orto lap" was corrected to "Orto-Lab" before), then terms with a close spelling | letter similarity ≥ 0.75 (difflib) |
+| Which corrections | Only the words a correction changed: the sentence before and after is aligned word by word (accents and edge punctuation aside, case aside for common words but not for rare ones), and each changed stretch is kept, widened by at most one unchanged rare word on each side ("raise bed" → "raised bed"); numbers and common words retyped around it are left out | — |
+| Which of those | Only terms: a name or acronym (a capital inside the word, or all capitals with two letters or more), a word with digits or a hyphen, or a word rare in the language of its sentence | rare: Zipf < 3.5 (wordfreq); up to 4 words |
+| When it is learned | After the same term was corrected that many times: once may be a slip. A term written in the Glossario page counts at once; one dismissed there ("not a term") never comes back | 2 corrections |
+| When it is suggested | When the person opens a doubtful word: first the terms whose misheard form it is exactly ("fibo nacci" was corrected to "Fibonacci" before), then terms that are close in spelling or in sound | similarity ≥ 0.75 (difflib) on the letters or on a rough Italian/English sound key |
+| When a word is flagged for it | A stretch that sounds like a term (same first sound, at least one word rare in its language) but is not written as it, case aside, is shown as doubtful with the term offered; terms shorter than 5 sounds only when opened | sound similarity ≥ 0.8 |
 | What is shown | The whole span with the term in place, best first; the person accepts one or not | up to 3 |
 
-The glossary is read from the edit logs each time, so an undone correction is forgotten with it.
-It starts empty on every install, lives only next to the calls (never in git), and never changes
-the text by itself. Giving the same terms to Whisper as a prompt was measured and rejected: it
-fixed about half of the domain terms but raised the fidelity WER from 5.1 to 8.6–9.5
-([report](results/2026-10-16-glossary.md)).
+The learned part is read from the edit logs each time, so an undone correction is forgotten with
+it; the written and dismissed terms are in a file next to the calls. Both start empty on every
+install, live only next to the calls (never in git), and never change the text by itself: the
+flags are computed when a call is shown, the transcript file stays as it was. On 59 recordings
+(147k words) with a 12-term glossary, the flags without the first-sound and rare-word filters
+were 247, many on ordinary words that merely sound alike; with them 81, of which 66 on words
+already doubtful, so 15 more words to review in all. Giving the same terms to Whisper as a prompt
+was measured and rejected: it fixed about half of the domain terms but raised the fidelity WER
+from 5.1 to 8.6–9.5 ([report](results/2026-10-16-glossary.md)).
 
 Not measured yet, and the reason to keep the corpus: the confirmations measure the flags'
 precision on real calls instead of on the test set; reviewed calls can become references; with

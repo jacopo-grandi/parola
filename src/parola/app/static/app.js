@@ -53,6 +53,8 @@ const ICONS = {
           'a1.5 1.5 0 0 1-1.5-1.5z"/>',
   plus: '<path d="M12 5.5v13M5.5 12h13"/>',
   chevron: '<path d="M9.5 6.5L15 12l-5.5 5.5"/>',
+  book: '<path d="M5 5.5A1.5 1.5 0 0 1 6.5 4H19v14H6.5A1.5 1.5 0 0 0 5 19.5z"/>' +
+        '<path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19M9 8h6"/>',
   gear: '<circle cx="12" cy="12" r="5.2"/><circle cx="12" cy="12" r="1.7"/>' +
         '<path d="M17.2 12h2.2M12 17.2v2.2M6.8 12H4.6M12 6.8V4.6M15.68 15.68l1.56 1.56' +
         'M8.32 15.68l-1.56 1.56M8.32 8.32L6.76 6.76M15.68 8.32l1.56-1.56"/>',
@@ -369,6 +371,8 @@ function renderCalls() {
   }
   if (newProjectFor !== undefined) items.push(newProjectField());
   items.push(...blocks);
+  // The glossary, under the projects (decision 0061): always one click away.
+  if (!q) items.push(glossaryRow());
   // The calls without a project, by date as always; dropping a call here takes it out.
   const loose = el("div", { class: "loose" });
   let group = null;
@@ -730,7 +734,8 @@ function openEditor(seg, start, end, autoplay) {
   showSuggestions(input, text, editing);
 }
 
-// Terms learned from your own corrections (decision 0025): offered, never applied.
+// Terms from the glossary: learned from your own corrections (decision 0025) or written by you
+// (decision 0061). Offered, never applied.
 let suggestions = [];
 
 async function showSuggestions(input, text, opened) {
@@ -741,9 +746,12 @@ async function showSuggestions(input, text, opened) {
   suggestions = found;
   const box = el("span", { class: "suggest", role: "group", "aria-label": "Suggerimenti" },
     ...found.map((s, i) => el("button", {
-      class: "chip", title: `Hai corretto così ${s.count} volte${i === 0 ? " · Tab per usarlo" : ""}`,
+      class: "chip",
+      title: (s.count ? `Hai corretto così ${s.count} volte` : "Dal tuo glossario") +
+             (i === 0 ? " · Tab per usarlo" : ""),
       onmousedown: e => e.preventDefault(),  // keep the focus in the field
-      onclick: () => useSuggestion(input, s) }, s.term, el("span", { class: "n" }, `×${s.count}`))));
+      onclick: () => useSuggestion(input, s) },
+      s.term, el("span", { class: "n" }, s.count ? `×${s.count}` : "glossario"))));
   input.after(box);
 }
 
@@ -861,7 +869,8 @@ async function render(data, after) {
     list.forEach((w, k) => {
       const start = w.start ?? seg.start, end = w.end ?? seg.end;
       const span = el("span", { class: "w" + (w.doubtful ? " doubt" : "") }, w.text);
-      if (w.doubtful) span.title = "Dubbia: la seconda trascrizione dice altro";
+      if (w.doubtful) span.title = w.hint ? `Somiglia a “${w.hint}”, dal tuo glossario`
+                                          : "Dubbia: la seconda trascrizione dice altro";
       const word = { el: span, channel, start, end, doubtful: !!w.doubtful, seg: si, k };
       span.addEventListener("click", () => play(word));
       span.addEventListener("dblclick", e => {
@@ -1352,6 +1361,83 @@ function showEmpty() {
       ? [el("h2", {}, "Scegli una call"), el("p", {}, "Oppure registrane una nuova.")]
       : [el("h2", {}, "Nessuna call"),
          el("p", {}, "Premi Registra: l'audio e la trascrizione restano su questo Mac.")])));
+}
+
+// ---------------------------------------------------------------- glossary (decision 0061)
+
+// The terms you want written one way (names, acronyms, products). Nothing reaches the speech
+// model and the text never changes by itself: a word that sounds like a term is marked to
+// review, with the term offered.
+let onGlossary = false;
+
+function glossaryRow() {
+  return el("div", { class: "project-head glossary-row" + (onGlossary ? " active" : "") },
+    el("a", { class: "project-toggle", href: "#/glossario" },
+      icon("book", 15), el("span", { class: "project-name" }, "Glossario")));
+}
+
+async function showGlossary() {
+  stopAll();
+  players = {};
+  $audio.replaceChildren();
+  rec = recName = null;
+  view = {};
+  onGlossary = true;
+  renderCalls();
+  renderPending();
+  renderGlossary(await getJSON("/api/glossary"));
+}
+
+async function changeGlossary(url, text) {
+  try {
+    renderGlossary(await postJSON(url, { text }), url === "/api/glossary");
+    refreshCalls().catch(() => {});  // the "da rivedere" counts follow the glossary
+  } catch (e) { toast(e.message); }
+}
+
+function renderGlossary(g, focusAdd) {
+  const input = el("input", { class: "gloss-input", maxlength: 60, autocomplete: "off",
+                              placeholder: "Un termine, per esempio Fibonacci",
+                              "aria-label": "Nuovo termine" });
+  const add = () => { if (input.value.trim()) changeGlossary("/api/glossary", input.value.trim()); };
+  input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+  const times = n => `${n} ${n === 1 ? "volta" : "volte"}`;
+  const meta = (t, proposal) => {
+    const parts = [proposal ? "corretto una volta"
+                   : t.added ? (t.count ? `aggiunto da te, corretto ${times(t.count)}` : "aggiunto da te")
+                   : `imparato da ${t.count} correzioni`];
+    if (t.heard.length) parts.push("sentito come " + t.heard.slice(0, 4).map(h => `“${h}”`).join(", "));
+    return parts.join(" · ");
+  };
+  const row = (t, proposal, ...actions) => el("li", { class: "gloss-term" },
+    el("div", { class: "gloss-text" }, el("span", { class: "gloss-word" }, t.text),
+      el("span", { class: "gloss-meta" }, meta(t, proposal))),
+    el("div", { class: "gloss-actions" }, ...actions));
+  const button = (label, url, t, cls, title) =>
+    el("button", { class: cls || "", title: title || label, onclick: () => changeGlossary(url, t.text) },
+      label);
+  const terms = g.terms.map(t => row(t, false,
+    button("Togli", "/api/glossary/remove", t, "",
+           t.count ? "Non suggerirlo più (resta nelle call come l'hai corretto)" : "Togli dal glossario")));
+  const proposals = g.proposals.map(t => row(t, true,
+    button("Conferma", "/api/glossary", t, "primary", "Usalo da subito"),
+    button("Non è un termine", "/api/glossary/remove", t, "", "Non proporlo più")));
+  $main.replaceChildren(el("div", { class: "scroll" }, el("div", { class: "glossary" },
+    el("h1", {}, "Glossario"),
+    el("p", { class: "gloss-intro" },
+      "Le parole che vuoi scritte sempre allo stesso modo: nomi, sigle, prodotti. La trascrizione " +
+      "non cambia mai da sola: quando una parola somiglia a un termine, la trovi tra quelle da " +
+      "rivedere, con il termine già proposto."),
+    el("div", { class: "gloss-add" }, input, el("button", { class: "primary", onclick: add }, "Aggiungi")),
+    terms.length ? el("ul", { class: "gloss-list" }, ...terms)
+                 : el("p", { class: "empty-list" }, "Ancora nessun termine."),
+    ...(proposals.length
+      ? [el("h2", {}, "Da confermare"),
+         el("p", { class: "gloss-intro" },
+           "Li hai corretti una volta: confermali per usarli subito, oppure scartali."),
+         el("ul", { class: "gloss-list" }, ...proposals)]
+      : []))));
+  if (focusAdd) input.focus();
 }
 
 // ---------------------------------------------------------------- recorder
@@ -2028,8 +2114,10 @@ async function pollModels() {
 
 async function route() {
   const m = location.hash.match(/^#\/rec\/([^?]+)(?:\?(.*))?$/);
+  onGlossary = false;
   try {
-    if (m) {
+    if (location.hash === "#/glossario") await showGlossary();
+    else if (m) {
       const name = decodeURIComponent(m[1]);
       const params = new URLSearchParams(m[2] || "");
       // Another hit in the call already open: no reload, the audio keeps its place.

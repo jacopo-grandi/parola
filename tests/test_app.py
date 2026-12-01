@@ -268,14 +268,14 @@ def test_a_compressed_call_is_listed_and_played_as_wav(client, folder):
 def test_suggestions_come_only_from_your_own_corrections(client):
     assert client.get("/api/suggestions", params={"text": "tutti"}).json() == []  # starts empty
     client.post("/api/recordings/call/correct", json={"segment": 0, "start": 2, "end": 3,
-                                                      "text": "Orto-Lab"})  # fmt: skip
+                                                      "text": "Fibonacci"})  # fmt: skip
     assert client.get("/api/suggestions", params={"text": "tutti"}).json() == []  # once: not yet
     client.post("/api/recordings/call/correct", json={"segment": 0, "start": 0, "end": 1,
-                                                      "text": "Orto-Lab"})  # fmt: skip
+                                                      "text": "Fibonacci"})  # fmt: skip
     (s,) = client.get("/api/suggestions", params={"text": "tutti"}).json()
-    assert (s["term"], s["count"], s["exact"]) == ("Orto-Lab", 2, True)
+    assert (s["term"], s["count"], s["exact"]) == ("Fibonacci", 2, True)
     rec = client.get("/api/recordings/call").json()
-    assert rec["segments"][0]["text"] == "Orto-Lab a Orto-Lab"  # nothing changed by itself
+    assert rec["segments"][0]["text"] == "Fibonacci a Fibonacci"  # nothing changed by itself
 
 
 def test_voices_can_be_renamed_and_turns_moved(client, folder):
@@ -303,3 +303,50 @@ def test_voices_can_be_renamed_and_turns_moved(client, folder):
                        json={"segment": 1, "speaker": "mixed:1"}).status_code == 400  # fmt: skip
     rec = client.post("/api/recordings/call/undo").json()
     assert rec["segments"][1]["speaker"] == "system:1"
+
+
+def test_the_glossary_page_adds_confirms_and_dismisses(client, folder):
+    """Decision 0061: terms written by the person, next to the calls, never in a transcript."""
+    assert client.get("/api/glossary").json() == {"terms": [], "proposals": []}
+    client.post("/api/recordings/call/correct", json={"segment": 0, "start": 2, "end": 3,
+                                                      "text": "Fibonacci"})  # fmt: skip
+    g = client.get("/api/glossary").json()
+    assert g["terms"] == [] and [p["text"] for p in g["proposals"]] == ["Fibonacci"]
+    g = client.post("/api/glossary", json={"text": "Fibonacci"}).json()  # confirmed
+    assert [(t["text"], t["added"], t["count"]) for t in g["terms"]] == [("Fibonacci", True, 1)]
+    g = client.post("/api/glossary", json={"text": "  Zentrix "}).json()
+    assert [t["text"] for t in g["terms"]] == ["Fibonacci", "Zentrix"]
+    g = client.post("/api/glossary/remove", json={"text": "fibonacci"}).json()
+    assert [t["text"] for t in g["terms"]] == ["Zentrix"] and g["proposals"] == []  # dismissed
+    stored = json.loads((folder / "glossary.json").read_text())
+    assert stored == {"added": ["Zentrix"], "dismissed": ["Fibonacci"]}
+    assert client.post("/api/glossary", json={"text": "  "}).status_code == 400
+    assert client.post("/api/glossary/remove", json={"text": "nope"}).status_code == 404
+    assert [r["name"] for r in client.get("/api/recordings").json()] == ["call"]
+
+
+def test_a_word_that_sounds_like_a_glossary_term_is_offered_not_changed(client, folder):
+    t = Transcript.load(folder / "call.json")
+    t.segments[1].words[0].text = "Sentrix"
+    t.save(folder / "call.json")
+    before = (folder / "call.json").read_bytes()
+    assert client.get("/api/recordings").json()[0]["to_review"] == 1
+    client.post("/api/glossary", json={"text": "Zentrix"})
+    rec = client.get("/api/recordings/call").json()
+    w = rec["segments"][1]["words"][0]
+    assert (w["text"], w["doubtful"], w["hint"]) == ("Sentrix", True, "Zentrix")
+    assert rec["summary"]["to_review"] == 2
+    assert client.get("/api/recordings").json()[0]["to_review"] == 2
+    (s,) = client.get("/api/suggestions", params={"text": "Sentrix"}).json()
+    assert s["term"] == "Zentrix" and s["added"]
+    assert (folder / "call.json").read_bytes() == before  # the file on disk is untouched
+    client.post("/api/recordings/call/confirm", json={"segment": 1, "start": 0, "end": 1})
+    w = client.get("/api/recordings/call").json()["segments"][1]["words"][0]
+    assert not w["doubtful"] and "hint" not in w  # you said it is right: no more hint
+
+
+def test_an_unreadable_glossary_file_is_never_overwritten(client, folder):
+    (folder / "glossary.json").write_text("{not json")
+    assert client.get("/api/glossary").json() == {"terms": [], "proposals": []}
+    assert client.post("/api/glossary", json={"text": "Zentrix"}).status_code == 400
+    assert (folder / "glossary.json").read_text() == "{not json"
