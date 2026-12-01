@@ -3,7 +3,7 @@
 import struct
 import wave
 
-from parola.audio.wavfix import needs_repair, repair
+from parola.audio.wavfix import describe, needs_repair, repair
 
 
 def broken_wav(path, samples):
@@ -47,3 +47,20 @@ def test_not_a_wav(tmp_path):
     path = tmp_path / "c.wav"
     path.write_bytes(b"fLaC" + bytes(100))
     assert not needs_repair(path) and not repair(path)
+
+
+def test_describe_reads_float_audio_from_the_real_length(tmp_path):
+    """The capture helper writes 32-bit float (format 3), which ``wave`` refuses; a helper that
+    died left the data size at 0, so the seconds come from the file's length."""
+    fmt = struct.pack("<HHIIHH", 3, 2, 48000, 48000 * 8, 8, 32)
+    header = b"RIFF" + struct.pack("<I", 0) + b"WAVE" + b"fmt " + struct.pack("<I", 16) + fmt
+    header += b"data" + struct.pack("<I", 0)
+    path = tmp_path / "f.wav"
+    path.write_bytes(header + bytes(48000 * 8 // 2))  # half a second of stereo float
+    assert describe(path) == {"sample_rate": 48000, "channels": 2, "seconds": 0.5}
+
+
+def test_describe_refuses_what_is_not_a_wav(tmp_path):
+    path = tmp_path / "x.wav"
+    path.write_bytes(b"not a wav at all")
+    assert describe(path) is None

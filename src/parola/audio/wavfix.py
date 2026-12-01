@@ -41,6 +41,33 @@ def needs_repair(path: Path) -> bool:
     return stated != size - offset - 8 and size - 8 <= MAX_RIFF
 
 
+def describe(path: Path) -> dict | None:
+    """Sample rate, channels and seconds of a WAV, from its "fmt " chunk and the file's real
+    length (not the stated data size, which a helper that died never wrote). None if ``path``
+    is not a WAV this can read. Reads any sample format, float included, unlike ``wave``."""
+    with path.open("rb") as f:
+        head = f.read(65536)
+    if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+        return None
+    fmt, pos = None, 12
+    while pos + 8 <= len(head):
+        chunk, size = head[pos : pos + 4], struct.unpack("<I", head[pos + 4 : pos + 8])[0]
+        if chunk == b"fmt " and size >= 16:
+            fmt = head[pos + 8 : pos + 24]
+        if chunk == b"data":
+            break
+        pos += 8 + size + (size & 1)
+    else:
+        return None
+    if fmt is None or len(fmt) < 16:
+        return None
+    _, channels, rate, _, block_align = struct.unpack("<HHIIH", fmt[:14])
+    if not rate or not block_align:
+        return None
+    frames = max(0, os.path.getsize(path) - pos - 8) // block_align
+    return {"sample_rate": rate, "channels": channels, "seconds": frames / rate}
+
+
 def repair(path: Path) -> bool:
     """Write the real sizes into ``path``'s header. True if it was changed."""
     if not needs_repair(path):

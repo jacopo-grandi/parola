@@ -84,6 +84,9 @@ def summary(folder: Path, name: str, t: Transcript | None = None) -> dict:
         # A channel that recorded silence or the wrong device (recorder.save_warnings): the
         # call view says it, so a dead mic is not discovered weeks later.
         "warnings": capture.get("warnings") or [],
+        # The capture helper died and the call was rebuilt from its audio files
+        # (recorder.salvage): said on the call, the end may be cut.
+        "recovered": bool(capture.get("recovered")),
     }
 
 

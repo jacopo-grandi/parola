@@ -446,3 +446,77 @@ def test_two_people_is_chosen_per_call(tmp_path, helper, monkeypatch):
     # The next call starts without it.
     assert session.start(name="due")["two_people"] is False
     session.abort()
+
+
+CRASHING_HELPER = '''#!{python}
+"""Writes its two wav files as it records, then dies of SIGSEGV with no summary, as the real
+helper did inside CoreAudio on 2026-12-01: when stopped ("stop"), on its own mid-call ("call"),
+or when stopped with nothing written ("empty")."""
+import os, signal, subprocess, sys, time
+args = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+out, name, when = args["--out-dir"], args["--name"], "{when}"
+stop = False
+def handler(*_):
+    global stop
+    stop = True
+signal.signal(signal.SIGINT, handler)
+if when != "empty":
+    for c in ("mic", "system"):
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "sine=frequency=440:duration=1", f"{{out}}/{{name}}.{{c}}.wav"], check=True)
+print("parola-capture: recording", file=sys.stderr, flush=True)
+deadline = time.time() + (0.3 if when == "call" else 60)
+while not stop and time.time() < deadline:
+    print('LEVELS {{"mic": -20.0, "system": -12.5}}', file=sys.stderr, flush=True)
+    time.sleep(0.05)
+os.kill(os.getpid(), signal.SIGSEGV)
+'''
+
+
+def crashing(tmp_path, when):
+    path = tmp_path / f"crash-{when}"
+    path.write_text(CRASHING_HELPER.format(python=sys.executable, when=when))
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
+@requires_ffmpeg
+def test_a_crash_on_stop_keeps_the_call(tmp_path):
+    """2026-12-01: the helper crashed while stopping and the call was lost; now it is rebuilt
+    from the wav files, transcribed and listed, and it says it was recovered."""
+    folder = tmp_path / "calls"
+    backends = lambda: (Fake("ciao ciao"), Fake("ciao ciao"))  # noqa: E731
+    session = RecordingSession(folder, binary=crashing(tmp_path, "stop"), backends=backends)
+    client = TestClient(create_app(folder, session=session))
+    session.start(name="volo")
+    time.sleep(1.5)  # ffmpeg writes the two files first
+    assert session.stop()["state"] == "transcribing"
+    assert wait_for(session, "done")["state"] == "done"
+    capture = json.loads((folder / "volo.capture.json").read_text())
+    assert capture["recovered"] == "capture exited with -11"
+    assert capture["mic"]["seconds"] == pytest.approx(1.0, abs=0.01)
+    assert capture["system"]["file"] == "volo.system.wav"
+    (row,) = client.get("/api/recordings").json()
+    assert row["name"] == "volo" and row["recovered"] is True
+
+
+@requires_ffmpeg
+def test_a_crash_mid_call_keeps_what_was_recorded(tmp_path):
+    folder = tmp_path / "calls"
+    backends = lambda: (Fake("ciao ciao"), Fake("ciao ciao"))  # noqa: E731
+    session = RecordingSession(folder, binary=crashing(tmp_path, "call"), backends=backends)
+    session.start(name="interrotta")
+    assert wait_for(session, "done")["state"] == "done"
+    assert Transcript.load(folder / "interrotta.json").segments
+    with pytest.raises(SessionError):
+        session.stop()  # nothing left to stop
+
+
+def test_a_crash_with_no_audio_is_an_error(tmp_path):
+    session = RecordingSession(tmp_path, binary=crashing(tmp_path, "empty"),
+                               backends=lambda: (None, None))  # fmt: skip
+    session.start(name="vuota")
+    time.sleep(0.3)
+    st = session.stop()
+    assert st["state"] == "error" and st["message"] == "capture exited with -11"
+    assert not (tmp_path / "vuota.capture.json").exists()

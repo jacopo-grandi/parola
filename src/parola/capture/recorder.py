@@ -176,6 +176,37 @@ def save_warnings(rec: Recording, warnings: list[dict]) -> None:
     rec.capture["warnings"] = warnings
 
 
+def salvage(out_dir: Path, name: str, started: float, reason: str) -> dict | None:
+    """The capture summary of a recording whose helper died before writing it, rebuilt from
+    the wav files on disk, and written to ``<name>.capture.json``; None if no channel has audio.
+
+    On 2026-12-01 the helper crashed inside CoreAudio while stopping (SIGSEGV, exit -11): the
+    two wav files were complete, but with no summary the call was never transcribed and the
+    app did not list it. ``reason`` is kept as ``"recovered"``, so the call says it.
+    """
+    from parola.audio.wavfix import describe, repair
+
+    capture: dict = {
+        "started_at": datetime.fromtimestamp(started, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "recovered": reason,
+    }
+    for c in ("mic", "system"):
+        wav = out_dir / f"{name}.{c}.wav"
+        if not wav.exists():
+            continue
+        repair(wav)  # sizes left at 0 by a file never closed (parola.audio.wavfix)
+        info = describe(wav)
+        if info and info["seconds"] > 0:
+            capture[c] = {"file": wav.name, **info}
+    seconds = [capture[c]["seconds"] for c in ("mic", "system") if c in capture]
+    if not seconds:
+        return None
+    capture["elapsed_seconds"] = max(seconds)
+    path = out_dir / f"{name}.capture.json"
+    path.write_text(json.dumps(capture, indent=2, sort_keys=True), encoding="utf-8")
+    return capture
+
+
 # "mixed" (an imported file) has no side to name: every voice is on the one track.
 LABELS = {"mic": "Io", "system": "Altri", "mixed": ""}
 

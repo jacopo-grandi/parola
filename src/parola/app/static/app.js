@@ -1012,6 +1012,12 @@ async function render(data, after) {
       : `Il canale ${w.channel} risulta muto.`;
     return el("p", { class: "call-warn", role: "alert" }, `⚠ ${text}`);
   });
+  // The capture stopped with an error and the call was rebuilt from its audio files
+  // (recorder.salvage): the last instants may be missing.
+  if ((rec.summary || {}).recovered) {
+    warns.push(el("p", { class: "call-warn", role: "alert" },
+      "⚠ La registrazione si è chiusa con un errore: la call è stata recuperata dai file audio, gli ultimi istanti potrebbero mancare."));
+  }
   const head = el("header", { class: "call-head" },
     el("div", { class: "head-row" }, view.heading, view.find, actions), ...warns);
 

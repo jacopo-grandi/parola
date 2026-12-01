@@ -13,6 +13,7 @@ import json
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -21,7 +22,13 @@ from pathlib import Path
 
 from parola.asr import release_models
 from parola.audio import extract_audio, wav_duration
-from parola.capture.recorder import Recording, build_helper, to_dialogue, transcribe_recording
+from parola.capture.recorder import (
+    Recording,
+    build_helper,
+    salvage,
+    to_dialogue,
+    transcribe_recording,
+)
 from parola.schema import Transcript
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -109,9 +116,17 @@ class RecordingSession:
                 self._ready = self._ready or "recording" in line
                 tail = [*tail, line.strip()][-5:]
         returncode = proc.wait()
-        # The helper ended on its own (not through stop): permission or device problem.
-        if self.state == "recording" and proc is self._proc and returncode != 0:
-            self.state, self.message = "error", " ".join(tail) or "the capture stopped"
+        # The helper ended on its own (not through stop): permission or device problem. Under
+        # the lock: a stop in progress holds it until its helper has exited, then this is a
+        # no-op (stop cleared _proc).
+        with self._lock:
+            if self.state == "recording" and proc is self._proc and returncode != 0:
+                self._proc = None
+                reason = " ".join(tail) or "the capture stopped"
+                # It died mid-call after it had started recording: keep what is on disk.
+                # Before that (no permission, no device) there is no call to keep.
+                if not (self._ready and self._recover(f"capture exited with {returncode}")):
+                    self.state, self.message = "error", reason
 
     def pause(self) -> dict:
         with self._lock:
@@ -153,13 +168,36 @@ class RecordingSession:
             proc.wait(timeout=60)
             self._proc = None
             if proc.returncode != 0:
-                self.state, self.message = "error", f"capture exited with {proc.returncode}"
+                # A crash while stopping can leave complete audio and no summary: rebuild it
+                # from the files instead of losing the call.
+                reason = f"capture exited with {proc.returncode}"
+                if not self._recover(reason):
+                    self.state, self.message = "error", reason
                 return self.status()
             capture = json.loads(out)
-            self.state, self.levels = "transcribing", {}
-            rec = Recording(self.name, self.folder, capture)
-            threading.Thread(target=self._transcribe, args=(rec,), daemon=True).start()
+            self._start_transcription(capture)
         return self.status()
+
+    def _start_transcription(self, capture: dict) -> None:
+        """With the lock held: transcribe the call just captured, in a thread."""
+        self.state, self.levels = "transcribing", {}
+        rec = Recording(self.name, self.folder, capture)
+        threading.Thread(target=self._transcribe, args=(rec,), daemon=True).start()
+
+    def _recover(self, reason: str) -> bool:
+        """With the lock held, after the helper died: transcribe the audio it left, from a
+        summary rebuilt from the wav files. False if there is no audio to recover."""
+        try:
+            capture = salvage(self.folder, self.name, self.started or time.time(), reason)
+        except Exception as e:  # an unreadable file: the plain error, the files stay on disk
+            print(f"warning: could not recover {self.name}: {e}", file=sys.stderr)
+            return False
+        if capture is None:
+            return False
+        print(f"warning: {reason}; {self.name} recovered from its audio files", file=sys.stderr)
+        self.paused_at = None
+        self._start_transcription(capture)
+        return True
 
     def _transcribe(self, rec: Recording) -> None:
         def progress(message: str, done: int, total: int) -> None:
