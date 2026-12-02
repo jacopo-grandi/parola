@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var shared: AppDelegate?
     var engine: Engine?
     var recorder: FloatingRecorder?
+    /// Dictation in any app (decision 0062), for the switch inside the web page.
+    weak var dictation: DictationController?
     /// Opens the main window again once it was closed (SwiftUI's openWindow, kept by the views).
     var openMain: (() -> Void)?
 
@@ -56,6 +58,8 @@ struct PAROLAApp: App {
     // Noticing calls (decision 0056): who holds the microphone, and what to ask about it.
     @StateObject private var detector = CallDetector()
     @StateObject private var offer = CallOffer()
+    // Dictation in any app (decision 0062): hold the right Option key.
+    @StateObject private var dictation = DictationController()
 
     var body: some Scene {
         Window("P.A.R.O.L.A.", id: "main") {
@@ -68,6 +72,8 @@ struct PAROLAApp: App {
                         delegate.recorder = FloatingRecorder(engine: engine, offer: offer)
                     }
                     offer.attach(engine: engine, detector: detector)
+                    dictation.attach(engine: engine)
+                    delegate.dictation = dictation
                     engine.start()
                 }
         }
@@ -78,6 +84,7 @@ struct PAROLAApp: App {
                 .environmentObject(engine)
                 .environmentObject(detector)
                 .environmentObject(offer)
+                .environmentObject(dictation)
         } label: {
             Image(systemName: engine.recordingState == "recording" ? "record.circle.fill"
                   : engine.listening ? "captions.bubble.fill" : "waveform")
@@ -123,6 +130,7 @@ struct MenuContent: View {
     @EnvironmentObject var engine: Engine
     @EnvironmentObject var detector: CallDetector
     @EnvironmentObject var offer: CallOffer
+    @EnvironmentObject var dictation: DictationController
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -163,6 +171,16 @@ struct MenuContent: View {
                     Button("\(name): chiedi di nuovo") { detector.unignore(bundle) }
                 }
             }
+        }
+        Divider()
+        Toggle("Dettatura: tieni premuto ⌥ destro", isOn: $dictation.enabled)
+        if dictation.enabled && !dictation.missing.isEmpty {
+            Button("Permessi mancanti: \(dictation.missing.joined(separator: ", "))…") {
+                dictation.openSettings()
+            }
+        }
+        if dictation.enabled && dictation.lastText != nil {
+            Button("Incolla di nuovo l'ultima dettatura") { dictation.pasteAgain() }
         }
         Divider()
         Button("Apri P.A.R.O.L.A.") { open() }

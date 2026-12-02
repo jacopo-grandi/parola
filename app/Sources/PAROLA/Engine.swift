@@ -231,6 +231,15 @@ final class Engine: ObservableObject {
         }
     }
 
+    /// The dictation key went down (decision 0062): the engine loads Parakeet while the person
+    /// speaks, so the text is ready as soon as the key is released.
+    func dictationWarm() {
+        guard let url else { return }
+        var request = URLRequest(url: url.appendingPathComponent("api/dictation/warm"))
+        request.httpMethod = "POST"
+        Task { _ = try? await URLSession.shared.data(for: request) }
+    }
+
     // MARK: - Stopping
 
     /// SIGINT, like Ctrl-C: the engine stops a running capture cleanly before exiting.

@@ -2,6 +2,7 @@
 // saving an export, printing to PDF) is handled here.
 
 import AppKit
+import Combine
 import SwiftUI
 import WebKit
 
@@ -19,6 +20,8 @@ struct WebView: NSViewRepresentable {
             injectionTime: .atDocumentStart, forMainFrameOnly: true)
         config.userContentController.addUserScript(printScript)
         config.userContentController.add(context.coordinator, name: "print")
+        // The dictation switch in the settings gear and on the home screen (decision 0062).
+        config.userContentController.add(context.coordinator, name: "dictation")
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
@@ -34,6 +37,7 @@ struct WebView: NSViewRepresentable {
         WKScriptMessageHandler
     {
         weak var webView: WKWebView?
+        private var dictationWatch: AnyCancellable?
 
         // "Trascrivi un file audio o video": the file input opens the system panel.
         func webView(
@@ -80,6 +84,33 @@ struct WebView: NSViewRepresentable {
             completionHandler(target)
         }
 
+        /// {get: true}, {enabled: Bool} or {openSettings: true} from the page; the answer, and
+        /// every later change (a permission given in System Settings), goes back through
+        /// window.parolaDictationState.
+        @MainActor private func dictationMessage(_ body: Any) {
+            guard let dictation = AppDelegate.shared?.dictation else { return }
+            let message = body as? [String: Any] ?? [:]
+            if dictationWatch == nil {
+                dictationWatch = dictation.$enabled.combineLatest(dictation.$missing)
+                    .receive(on: RunLoop.main)
+                    .sink { [weak self] enabled, missing in self?.sendDictationState(enabled, missing) }
+            }
+            if let enabled = message["enabled"] as? Bool {
+                dictation.enabled = enabled
+            }
+            if message["openSettings"] as? Bool == true {
+                dictation.openSettings()
+            }
+            sendDictationState(dictation.enabled, dictation.missing)
+        }
+
+        private func sendDictationState(_ enabled: Bool, _ missing: [String]) {
+            let state: [String: Any] = ["enabled": enabled, "missing": missing]
+            guard let data = try? JSONSerialization.data(withJSONObject: state),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            webView?.evaluateJavaScript("window.parolaDictationState && window.parolaDictationState(\(json))")
+        }
+
         func downloadDidFinish(_ download: WKDownload) {
             NSSound(named: "Glass")?.play()
         }
@@ -88,6 +119,10 @@ struct WebView: NSViewRepresentable {
         func userContentController(
             _ controller: WKUserContentController, didReceive message: WKScriptMessage
         ) {
+            if message.name == "dictation" {
+                MainActor.assumeIsolated { dictationMessage(message.body) }
+                return
+            }
             guard message.name == "print", let webView, let window = webView.window else { return }
             let operation = webView.printOperation(with: NSPrintInfo.shared)
             operation.view?.frame = webView.bounds
