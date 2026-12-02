@@ -200,8 +200,9 @@ def owned_files(folder: Path, name: str) -> list[Path]:
 
 def create_app(folder: Path, session: RecordingSession | None = None,
                models: ModelDownload | None = None, listener=None,
-               live_backend=None) -> FastAPI:  # fmt: skip
-    """``listener`` and ``live_backend`` (the Whisper of the live subtitles) are for the tests."""
+               live_backend=None, dictation=None) -> FastAPI:  # fmt: skip
+    """``listener``, ``live_backend`` (the Whisper of the live subtitles) and ``dictation``
+    are for the tests."""
     from contextlib import asynccontextmanager
 
     from parola.totti.listen import Listener
@@ -224,11 +225,22 @@ def create_app(folder: Path, session: RecordingSession | None = None,
     # (translated, committed lines only) or "en" (the original, with the provisional tail).
     subtitles: dict = {"loop": None, "on": False, "lang": "it"}
 
+    def models_busy() -> bool:
+        """A call or the subtitles are using the speech models."""
+        return session.status()["state"] in ("recording", "transcribing") or listener.active
+
+    # Dictation in any app (decision 0062): Parakeet kept warm, released when idle.
+    if dictation is None:
+        from parola.dictation import Dictation
+
+        dictation = Dictation(may_free=lambda: not models_busy())
+
     @asynccontextmanager
     async def lifespan(app):
         yield
         session.abort()  # never leave the capture helper running
         listener.stop()
+        dictation.close()
 
     app = FastAPI(
         title="parola", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
@@ -261,6 +273,48 @@ def create_app(folder: Path, session: RecordingSession | None = None,
         st["listen_error"] = listener.error
         st["subtitles"] = subtitles["on"] and (st["state"] == "recording" or listening)
         return st
+
+    @app.get("/api/inputs")
+    def audio_inputs() -> list[dict]:
+        """The Mac's input devices, for the settings gear: {uid, name, kind, current} rows."""
+        from parola.capture import devices
+
+        try:
+            return devices.inputs()
+        except CaptureError as e:
+            raise HTTPException(status_code=503, detail=str(e)) from e
+
+    @app.post("/api/inputs")
+    def choose_input(req: OutputChoice) -> list[dict]:
+        """Make ``uid`` the Mac's default input: the microphone of calls and dictation."""
+        from parola.capture import devices
+
+        try:
+            devices.set_input(req.uid)
+        except CaptureError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        return devices.inputs()
+
+    @app.post("/api/dictation")
+    async def dictate(request: Request) -> dict:
+        """One utterance (a 16 kHz mono wav in the body) to its text; nothing is kept."""
+        from starlette.concurrency import run_in_threadpool
+
+        require_models()
+        # Not while a call or the subtitles use the models: one model user at a time.
+        if models_busy():
+            raise HTTPException(status_code=409, detail="busy")
+        body = await request.body()
+        if not body.startswith(b"RIFF"):
+            raise HTTPException(status_code=400, detail="expected a wav")
+        return await run_in_threadpool(dictation.transcribe, body)
+
+    @app.post("/api/dictation/warm")
+    def dictation_warm() -> dict:
+        """The key went down: load the model while the person speaks (it returns at once)."""
+        if models.status()["state"] == "ready" and not models_busy():
+            dictation.warm()
+        return {"ok": True}
 
     @app.get("/api/outputs")
     def audio_outputs() -> list[dict]:

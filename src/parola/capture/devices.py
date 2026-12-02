@@ -1,4 +1,4 @@
-"""The Mac's audio output devices, through the capture helper (CoreAudio).
+"""The Mac's audio output and input devices, through the capture helper (CoreAudio).
 
 The app's playback is plain ``<audio>`` in the WebView, which follows the system default
 output; WebKit has no ``setSinkId``, so choosing where to listen means switching the Mac's
@@ -22,6 +22,16 @@ def outputs() -> list[dict]:
 def set_output(uid: str) -> None:
     """Make ``uid`` the Mac's default output (all audio moves there, not just the app's)."""
     _run("--set-output", uid)
+
+
+def inputs() -> list[dict]:
+    """Every input device, as ``{uid, name, kind, current}`` rows."""
+    return json.loads(_run("--inputs"))
+
+
+def set_input(uid: str) -> None:
+    """Make ``uid`` the Mac's default input: the microphone of the calls and of dictation."""
+    _run("--set-input", uid)
 
 
 def _run(*args: str) -> str:

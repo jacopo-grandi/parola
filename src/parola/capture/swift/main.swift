@@ -112,6 +112,14 @@ func hasOutput(_ device: AudioDeviceID) -> Bool {
     return AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr && size > 0
 }
 
+func hasInput(_ device: AudioDeviceID) -> Bool {
+    var address = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeInput,
+        mElement: kAudioObjectPropertyElementMain)
+    var size: UInt32 = 0
+    return AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr && size > 0
+}
+
 func defaultOutput() -> AudioDeviceID {
     tryProperty(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultSystemOutputDevice,
                 AudioDeviceID(kAudioObjectUnknown)) ?? AudioDeviceID(kAudioObjectUnknown)
@@ -183,7 +191,7 @@ func parseOptions() -> Options {
         case "-h", "--help":
             print("usage: parola-capture --out-dir DIR --name NAME [--duration S] [--no-mic] [--no-system] [--levels]")
             print("       parola-capture --stream [--levels]")
-            print("       parola-capture --outputs | --set-output UID")
+            print("       parola-capture --outputs | --set-output UID | --inputs | --set-input UID")
             exit(0)
         default: fail("unknown argument \(arg)")
         }
@@ -597,36 +605,39 @@ final class MicCapture {
     }
 }
 
-// MARK: - Output devices
+// MARK: - Output and input devices
 
-/// `--outputs` lists the Mac's output devices as JSON, `--set-output UID` makes one the default
-/// output (what Control Center's switcher does): the settings gear in the app. It lives in this
-/// helper because the rest of the CoreAudio device code is already here.
+/// `--outputs` / `--inputs` list the Mac's output or input devices as JSON, `--set-output UID` /
+/// `--set-input UID` make one the default (what Control Center's switcher does): the settings gear
+/// in the app. The default input is the microphone of the calls and of dictation (decision 0062).
+/// It lives in this helper because the rest of the CoreAudio device code is already here.
 func runDeviceCommand() {
     let args = CommandLine.arguments
-    guard args.count >= 2, ["--outputs", "--set-output"].contains(args[1]) else { return }
+    let commands = ["--outputs": false, "--set-output": false, "--inputs": true, "--set-input": true]
+    guard args.count >= 2, let input = commands[args[1]] else { return }
+    let selector = input ? kAudioHardwarePropertyDefaultInputDevice : kAudioHardwarePropertyDefaultOutputDevice
+    let has: (AudioDeviceID) -> Bool = input ? hasInput : hasOutput
     var address = AudioObjectPropertyAddress(
-        mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     let system = AudioObjectID(kAudioObjectSystemObject)
-    if args[1] == "--outputs" {
-        let current = tryProperty(system, kAudioHardwarePropertyDefaultOutputDevice,
-                                  AudioDeviceID(kAudioObjectUnknown)) ?? AudioDeviceID(kAudioObjectUnknown)
+    if args[1] == "--outputs" || args[1] == "--inputs" {
+        let current = tryProperty(system, selector, AudioDeviceID(kAudioObjectUnknown))
+            ?? AudioDeviceID(kAudioObjectUnknown)
         let rows: [[String: Any]] = allDevices()
-            .filter { hasOutput($0) && !deviceName($0).isEmpty && !deviceUID($0).isEmpty }
+            .filter { has($0) && !deviceName($0).isEmpty && !deviceUID($0).isEmpty }
             .map { ["uid": deviceUID($0), "name": deviceName($0), "kind": deviceKind($0),
                     "current": $0 == current] }
         let data = try! JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys])
         print(String(data: data, encoding: .utf8)!)
         exit(0)
     }
-    guard args.count >= 3 else { fail("--set-output needs a device UID") }
-    guard var id = allDevices().first(where: { hasOutput($0) && deviceUID($0) == args[2] }) else {
-        fail("no output device with UID \(args[2])")
+    guard args.count >= 3 else { fail("\(args[1]) needs a device UID") }
+    guard var id = allDevices().first(where: { has($0) && deviceUID($0) == args[2] }) else {
+        fail("no \(input ? "input" : "output") device with UID \(args[2])")
     }
     check(AudioObjectSetPropertyData(system, &address, 0, nil,
                                      UInt32(MemoryLayout<AudioDeviceID>.size), &id),
-          "setting the default output")
+          input ? "setting the default input" : "setting the default output")
     exit(0)
 }
 
