@@ -63,6 +63,16 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Apple Silicon runs only signed code: an ad-hoc signature, until there is a Developer ID.
-codesign --force --sign - "$app"
+# Apple Silicon runs only signed code. With the "PAROLA Dev" identity (app/make_signing_identity.sh)
+# the signature stays the same across builds, so macOS keeps the permissions given to the app
+# (decision 0062); without it, an ad-hoc signature, whose permissions last one build.
+# PAROLA_SIGN_IDENTITY picks another identity (e.g. a Developer ID).
+identity=${PAROLA_SIGN_IDENTITY:-PAROLA Dev}
+if security find-certificate -c "$identity" >/dev/null 2>&1; then
+    codesign --force --sign "$identity" "$app"
+    echo "signed with \"$identity\""
+else
+    codesign --force --sign - "$app"
+    echo "signed ad-hoc: permissions will reset at every build (run app/make_signing_identity.sh)"
+fi
 echo "built $app"
