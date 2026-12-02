@@ -10,6 +10,8 @@ candidate phrases at words that cannot belong to a topic:
 - in the language a word was said in, a lower bar (Zipf 5.4): the hedges of meeting speech
   ("kind", "things", "look"; "lavoro", "momento") sit between 5.4 and 6 in written frequency
   but are said constantly, so their TF beats any real topic;
+- general nouns, which stand in for a thing without naming it ("roba", "coso", "stuff"): some
+  sit below even that bar, and a frequency bar low enough to catch them would cut topics;
 - adverbs in -mente, punctuation, and doubtful words.
 
 A phrase has one to three content words and may hold "di"/"of" ("raccolta delle olive", "number
@@ -110,6 +112,19 @@ ciao salve buongiorno buonasera buonanotte arrivederci hello goodbye bye
 """
     )
 )
+# General nouns (Halliday & Hasan, 1976): words that stand in for a thing without naming it.
+# Speech uses them constantly and writing rarely, so wordfreq puts some of them below the
+# spoken bar ("roba" 4.9, "stuff" 5.14, "sort" 5.0) and their TF beats the topic they stand
+# for ("Analisi e roba"). A closed class, listed in full; the frequent ones ("cosa", "things")
+# are already cut by frequency and are here for completeness.
+GENERAL_NOUNS = frozenset(
+    _words(
+        """
+roba robe robetta robaccia coso cosi cosa cose aggeggio
+stuff thing things sort sorts kind kinds whatever
+"""
+    )
+)
 # Numbers said as words: "quattro vasi" names the pots, not the four.
 NUMBERS = frozenset(
     _words(
@@ -162,7 +177,7 @@ _FILLERS = _fillers()
 
 def _is_stop(word: str, lang: str = "it") -> bool:
     return (word in STOP_IT or word in STOP_EN or word in DISCOURSE or word in _FILLERS
-            or word in NUMBERS or _looks_like_adverb(word)
+            or word in NUMBERS or word in GENERAL_NOUNS or _looks_like_adverb(word)
             # Either language: calls mix them, and "because" in an Italian sentence is still
             # a function word.
             or max(_zipf(word, "it"), _zipf(word, "en")) >= FREQUENT_ZIPF

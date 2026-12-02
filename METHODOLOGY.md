@@ -288,6 +288,7 @@ The text is cut into runs at every word that cannot belong to a topic:
 | Adverbs | Words ending in *-mente* (over 7 letters) or *-ly* (over 5 letters, so "Italy" stays) |
 | Very frequent words | Zipf ≥ 6 in Italian **or** English (more than one in a thousand words: *cosa, think, because*), the frequency-based stop list RAKE itself suggests; either language, because calls mix them |
 | Spoken hedges | Zipf ≥ 5.4 in the language of the segment itself. wordfreq counts written text, and the hedges of meeting speech (*kind, things, look*; *lavoro, momento*) sit at Zipf 5.4–6 while said constantly, so their term frequency beats any real topic. Topic words sit below the bar (*data* 5.34, *sicurezza* 5.30) |
+| General nouns | Nouns that stand in for a thing without naming it (Halliday & Hasan, 1976), listed in full: *roba, robe, robetta, robaccia, coso, cosa, aggeggio*; *stuff, thing, sort, kind, whatever* (with their plurals). Some sit below the spoken bar (*roba* 4.9, *stuff* 5.14) and a bar low enough to catch them would cut topics (*analisi* 4.95) |
 | Other | Punctuation, words with digits, words under 3 letters unless an acronym, and doubtful words |
 
 A doubtful word is kept only if it was transcribed the same way at least 3 times: once it may be
@@ -371,7 +372,11 @@ top phrases were the hedges of meeting speech ("Kind and things") and the spoken
 above was added, chosen by comparing candidates on the whole title set
 ([`results/2026-10-20-title-hedges.md`](results/2026-10-20-title-hedges.md)): it fixes the
 measured case, reproduces word for word the one title chosen by hand, and leaves the kept
-titles equal or better. Word frequencies come from
+titles equal or better. A second revision followed on 60 recorded calls, where *roba*
+("stuff", Zipf 4.9) was one of the two title phrases in 4: the general nouns above were added
+([`results/2026-12-02-title-general-nouns.md`](results/2026-12-02-title-general-nouns.md)).
+Only those 4 titles changed, each to the next real topic; the 7 titles chosen by hand are
+suggested as before. Word frequencies come from
 [wordfreq](https://github.com/rspeer/wordfreq) by Robyn Speer (code Apache-2.0, data
 CC BY-SA 4.0).
 

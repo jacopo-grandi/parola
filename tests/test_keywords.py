@@ -195,6 +195,33 @@ def test_spoken_hedges_do_not_name_an_italian_call():
     assert suggest_title(t) == "Concime biologico"
 
 
+def test_general_nouns_do_not_name_an_italian_call():
+    # "roba" is Zipf 4.9: under the spoken bar, yet it stands in for a thing without naming it.
+    # The measured case: "Analisi e roba".
+    lines = [*["la roba lì, quella roba."] * 4, *["il concime biologico."] * 3, FILLER]
+    t = call(*lines)
+    words = {w.lower() for p in texts(t) for w in p.split()}
+    assert not {"roba"} & words
+    assert suggest_title(t) == "Concime biologico"
+
+
+def test_general_nouns_do_not_name_an_english_call():
+    # "stuff" 5.14, "sort" 5.0: under the bar in English too.
+    lines = [*["the stuff, that sort of whatever."] * 4, *["the vulnerability tier."] * 3,
+             FILLER]  # fmt: skip
+    t = call(*lines, lang="en")
+    words = {w.lower() for p in texts(t) for w in p.split()}
+    assert not {"stuff", "sort", "whatever"} & words
+    assert suggest_title(t) == "Vulnerability tier"
+
+
+def test_a_general_noun_does_not_join_a_phrase():
+    # "il benchmark e la roba": "roba" cuts the run, so the topic stands alone.
+    t = call(*["il benchmark legale della roba."] * 3)
+    assert "benchmark legale" in texts(t)
+    assert not any("roba" in p for p in texts(t))
+
+
 def test_a_capitalized_word_at_the_start_of_a_sentence_is_not_a_name():
     # "Concime" opens every sentence it is in: no article and no free capital, not a topic.
     t = call("Concime dappertutto.", "Concime dappertutto.", "il basilico.", "il basilico.")
