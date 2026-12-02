@@ -28,6 +28,7 @@
   --text-ui: 0.9375rem;      /* 15px: default interface text */
   --text-heading: 1.0625rem; /* 17px */
   --text-title: 1.25rem;     /* 20px */
+  --text-display: 1.75rem;   /* 28px: the home screen's title */
   --read-size: 1.0625rem;
   --read-leading: 1.6;
   --read-ems: 33;            /* line length in ems of the reading size: about 70 characters */
@@ -497,3 +498,48 @@ body.pip .rec-live.pip-bar { height: 100vh; border: 0; border-radius: 0; padding
   .glossary { padding: 20px 16px 40px; }
   .gloss-term { flex-wrap: wrap; }
 }
+
+/* The guide on the home screen (guide.md) and the dictation switch (decision 0062). */
+.guide { max-width: 760px; margin: 0 auto; padding: 48px 32px 64px; }
+.guide-hero h1 { margin: 0 0 10px; font: 600 var(--text-display)/1.15 var(--font-ui);
+                 letter-spacing: -0.02em; color: var(--fg); text-wrap: balance; }
+.guide-hero p { margin: 0; max-width: 60ch; font-size: var(--text-ui); line-height: 1.55;
+                color: var(--fg-2); text-wrap: pretty; }
+.guide-hint { display: flex; align-items: center; gap: 6px; margin: 18px 0 32px;
+              font-size: var(--text-small); color: var(--fg-3); }
+.guide-hint svg { flex: none; }
+.guide-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.guide-card { padding: 18px 20px; border-radius: 12px; background: var(--side);
+              border: 1px solid var(--line); font-size: var(--text-small); line-height: 1.55;
+              color: var(--fg-2); }
+.guide-card.wide { grid-column: 1 / -1; }
+.guide-card h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 10px;
+                 font: 600 var(--text-heading)/1.3 var(--font-ui); color: var(--fg); text-wrap: balance; }
+.guide-icon { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px;
+              border-radius: 8px; background: var(--hover); color: var(--fg-2); }
+.guide-card p { margin: 0 0 8px; text-wrap: pretty; }
+.guide-card p:last-child { margin-bottom: 0; }
+.guide-card ul { margin: 0; padding-left: 18px; }
+.guide-card li { margin: 0 0 6px; text-wrap: pretty; }
+.guide-card li:last-child { margin-bottom: 0; }
+.guide-card li::marker { color: var(--fg-3); }
+.guide-card strong { color: var(--fg); font-weight: 600; }
+.guide kbd { white-space: nowrap; color: var(--fg); }
+@media (max-width: 1000px) { .guide-cards { grid-template-columns: minmax(0, 1fr); } }
+.dictation-box { margin: 14px 0 0; }
+.switch { display: inline-flex; align-items: center; gap: 10px; padding: 7px 14px 7px 8px;
+          border-radius: 999px; background: var(--raise); border: 1px solid var(--line); color: var(--fg-2);
+          font-size: var(--text-small); }
+.switch:hover { color: var(--fg); }
+.switch-knob { position: relative; width: 30px; height: 18px; border-radius: 9px;
+               background: rgba(255, 255, 255, 0.18); transition: background 0.15s; }
+.switch-knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+                      border-radius: 50%; background: #fff; transition: transform 0.15s; }
+.switch.on { color: var(--fg); }
+.switch.on .switch-knob { background: var(--accent); }
+.switch.on .switch-knob::after { transform: translateX(12px); }
+.dictation-note { margin: 10px 0 0; color: var(--fg-3); }
+.dictation-note.warn { color: #ffb340; }
+.dictation-note .link { padding: 0; color: var(--accent); font-size: inherit; }
+.dictation-note .link:hover { text-decoration: underline; }
+@media (prefers-reduced-motion: reduce) { .switch-knob, .switch-knob::after { transition: none; } }

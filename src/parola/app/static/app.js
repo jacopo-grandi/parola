@@ -55,6 +55,10 @@ const ICONS = {
   chevron: '<path d="M9.5 6.5L15 12l-5.5 5.5"/>',
   book: '<path d="M5 5.5A1.5 1.5 0 0 1 6.5 4H19v14H6.5A1.5 1.5 0 0 0 5 19.5z"/>' +
         '<path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19M9 8h6"/>',
+  mic: '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/>',
+  record: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/>',
+  captions: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M7.5 11h3M13 11h3.5M7.5 14.5h6M15.5 14.5h1"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="M15.5 15.5l4.5 4.5"/>',
   gear: '<circle cx="12" cy="12" r="5.2"/><circle cx="12" cy="12" r="1.7"/>' +
         '<path d="M17.2 12h2.2M12 17.2v2.2M6.8 12H4.6M12 6.8V4.6M15.68 15.68l1.56 1.56' +
         'M8.32 15.68l-1.56 1.56M8.32 8.32L6.76 6.76M15.68 8.32l1.56-1.56"/>',
@@ -1356,11 +1360,124 @@ function showEmpty() {
   view = {};
   renderCalls();
   renderPending();
-  $main.replaceChildren(el("div", { class: "placeholder" },
-    ...(calls.length
-      ? [el("h2", {}, "Scegli una call"), el("p", {}, "Oppure registrane una nuova.")]
-      : [el("h2", {}, "Nessuna call"),
-         el("p", {}, "Premi Registra: l'audio e la trascrizione restano su questo Mac.")])));
+  // Where to go next, as a pointer to the sidebar: plain text with an arrow, not a box (a filled
+  // box on this page read as a text field).
+  const hint = el("p", { class: "guide-hint" }, icon("prev", 14), calls.length
+    ? "Scegli una call nella barra a sinistra, oppure registrane una nuova."
+    : "Nessuna call ancora: inizia con Registra, nella barra a sinistra.");
+  const guide = el("div", { class: "guide" });
+  $main.replaceChildren(el("div", { class: "scroll" }, guide));
+  loadGuide()
+    .then(({ hero, cards }) => guide.replaceChildren(hero, hint, cards))
+    .catch(() => guide.replaceChildren(hint));
+}
+
+// ---------------------------------------------------------------- guide (home screen)
+
+// guide.md, next to this file: what P.A.R.O.L.A. does, on the screen you land on. A small
+// Markdown subset, built with DOM nodes, never innerHTML: "# " is the page title, the text before
+// the first "## " its lead; each "## Title {icon} {wide}" opens a card; "- " lists,
+// **bold**, `keys` (shown as keys); a line "[[dettatura]]" becomes the dictation switch.
+let guideText = null;
+
+async function loadGuide() {
+  if (guideText === null) {
+    const r = await fetch("/static/guide.md");
+    if (!r.ok) throw new Error(r.statusText);
+    guideText = await r.text();
+  }
+  return renderGuide(guideText);
+}
+
+function inline(text) {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).filter(Boolean).map(part =>
+    part.startsWith("**") ? el("strong", {}, part.slice(2, -2))
+    : part.startsWith("`") ? el("kbd", {}, part.slice(1, -1))
+    : part);
+}
+
+function renderGuide(text) {
+  const hero = el("header", { class: "guide-hero" });
+  const cards = el("div", { class: "guide-cards" });
+  let target = hero;
+  let list = null;
+  let para = [];
+  const flush = () => {
+    if (para.length) target.append(el("p", {}, ...inline(para.join(" "))));
+    para = [];
+  };
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line.startsWith("- ")) list = null;
+    if (!line) { flush(); continue; }
+    if (line === "[[dettatura]]") { flush(); target.append(dictationSwitch()); continue; }
+    if (line.startsWith("# ")) { flush(); hero.append(el("h1", {}, line.slice(2))); continue; }
+    if (line.startsWith("## ")) {
+      flush();
+      const tags = [...line.matchAll(/\{(\w+)\}/g)].map(m => m[1]);
+      const title = line.slice(3).replace(/\s*\{\w+\}/g, "");
+      const kind = tags.find(t => t === "wide");
+      const name = tags.find(t => t !== kind);
+      target = el("section", { class: `guide-card${kind ? " " + kind : ""}` },
+        el("h2", {}, name ? el("span", { class: "guide-icon" }, icon(name, 16)) : null, title));
+      cards.append(target);
+      continue;
+    }
+    if (line.startsWith("- ")) {
+      flush();
+      if (!list) { list = el("ul", {}); target.append(list); }
+      list.append(el("li", {}, ...inline(line.slice(2))));
+      continue;
+    }
+    para.push(line);
+  }
+  flush();
+  return { hero, cards };
+}
+
+// ---------------------------------------------------------------- dictation (decision 0062)
+
+// The switch lives in the native app (the key, the microphone and the paste are Swift): the
+// page asks it through a message handler and the app answers with parolaDictationState.
+const dictation = { state: null, views: new Set() };
+window.parolaDictationState = state => {
+  dictation.state = state;
+  dictation.views.forEach(update => update());
+};
+const dictationNative = () => !!window.webkit?.messageHandlers?.dictation;
+function dictationPost(message) {
+  if (dictationNative()) window.webkit.messageHandlers.dictation.postMessage(message);
+}
+
+function dictationSwitch() {
+  const box = el("div", { class: "dictation-box" });
+  const update = () => {
+    if (!box.isConnected && box.dataset.drawn) { dictation.views.delete(update); return; }
+    box.dataset.drawn = "1";
+    if (!dictationNative()) {
+      box.replaceChildren(el("p", { class: "dictation-note" },
+        "La dettatura si accende dall'app P.A.R.O.L.A., non dal browser."));
+      return;
+    }
+    const st = dictation.state || { enabled: false, missing: [] };
+    // One label for both states (it names what "on" does); the knob shows which one.
+    const toggle = el("button", { class: `switch${st.enabled ? " on" : ""}`, role: "switch",
+                                  "aria-checked": String(st.enabled),
+                                  onclick: () => dictationPost({ enabled: !st.enabled }) },
+      el("span", { class: "switch-knob", "aria-hidden": "true" }),
+      "Tieni premuto ⌥ destro per dettare");
+    const missing = st.enabled && st.missing.length
+      ? el("p", { class: "dictation-note warn" },
+          `Mancano i permessi: ${st.missing.join(", ")}. `,
+          el("button", { class: "link", onclick: () => dictationPost({ openSettings: true }) },
+            "Apri Impostazioni di Sistema"))
+      : null;
+    box.replaceChildren(...[toggle, missing].filter(Boolean));
+  };
+  dictation.views.add(update);
+  update();
+  dictationPost({ get: true });
+  return box;
 }
 
 // ---------------------------------------------------------------- glossary (decision 0061)
@@ -1550,23 +1667,57 @@ function buildLive(floating) {
   };
 }
 
-// The settings gear: for now only where to listen. Playback is plain <audio> in the WebView,
+// The settings gear: dictation (in the native app), the microphone and where to listen. Playback is plain <audio> in the WebView,
 // which follows the Mac's default output, so choosing an output switches the system default
 // (what Control Center's switcher does) — honest in the menu title.
 async function openSettings(anchor) {
-  let rows;
-  try {
-    rows = await getJSON("/api/outputs");
-  } catch (e) {
-    toast("Dispositivi audio non disponibili");
-    return;
+  const [rows, inputs] = await Promise.all([
+    getJSON("/api/outputs").catch(() => null),
+    getJSON("/api/inputs").catch(() => null)]);
+  const items = [];
+  // Dictation in any app (decision 0062): only the native app can turn it on.
+  if (dictationNative()) {
+    const st = dictation.state || { enabled: false, missing: [] };
+    items.push(el("div", { class: "menu-title" }, "Dettatura"),
+      el("button", { role: "menuitemcheckbox", "aria-checked": String(st.enabled),
+                     class: st.enabled ? "checked" : "",
+                     onclick: () => dictationPost({ enabled: !st.enabled }) },
+        `${st.enabled ? "✓ " : ""}Tieni premuto ⌥ destro per dettare`));
+    if (st.enabled && st.missing.length) {
+      items.push(el("button", { role: "menuitem", onclick: () => dictationPost({ openSettings: true }) },
+        `Permessi mancanti: ${st.missing.join(", ")}…`));
+    }
   }
-  const items = rows.map(r =>
-    el("button", { role: "menuitemradio", "aria-checked": String(r.current),
-                   class: r.current ? "checked" : "",
-                   onclick: () => chooseOutput(r) },
-      `${r.current ? "✓ " : ""}${r.name}`));
-  popMenu(anchor, el("div", { class: "menu-title" }, "Uscita audio del Mac"), ...items);
+  // The Mac's default input: the microphone of the calls and of dictation.
+  if (inputs) {
+    items.push(el("div", { class: "menu-title" }, "Microfono del Mac"),
+      ...inputs.map(r =>
+        el("button", { role: "menuitemradio", "aria-checked": String(r.current),
+                       class: r.current ? "checked" : "",
+                       onclick: () => chooseInput(r) },
+          `${r.current ? "✓ " : ""}${r.name}`)));
+  }
+  if (rows) {
+    items.push(el("div", { class: "menu-title" }, "Uscita audio del Mac"),
+      ...rows.map(r =>
+        el("button", { role: "menuitemradio", "aria-checked": String(r.current),
+                       class: r.current ? "checked" : "",
+                       onclick: () => chooseOutput(r) },
+          `${r.current ? "✓ " : ""}${r.name}`)));
+  } else {
+    items.push(el("div", { class: "menu-title" }, "Uscita audio del Mac"),
+      el("span", { class: "menu-note" }, "Dispositivi audio non disponibili"));
+  }
+  popMenu(anchor, ...items);
+}
+
+async function chooseInput(device) {
+  try {
+    await postJSON("/api/inputs", { uid: device.uid });
+    toast(`Microfono: ${device.name}`);
+  } catch (e) {
+    toast(`Microfono non cambiato: ${e.message}`);
+  }
 }
 
 async function chooseOutput(device) {
@@ -2151,6 +2302,8 @@ document.addEventListener("keydown", e => {
     if (p) p.currentTime = Math.max(0, p.currentTime + (e.key === "ArrowRight" ? 5 : -5));
   } else if ((e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); undo(); }
 });
+
+dictationPost({ get: true });  // the switch's state, before the gear or the guide need it
 
 // The settings gear, beside the logo: always there, even while recording replaces the row.
 const $sideTop = document.querySelector(".side-top");
