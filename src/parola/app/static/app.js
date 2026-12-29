@@ -1890,6 +1890,8 @@ function renderBuild(build) {
                      " · codice aggiornato: riavvia PAROLA") : "");
 }
 
+let listedFor = null;  // the finished call the list was last re-read for (see missingCall)
+
 function setRecState(st) {
   const prev = recState;
   recState = st;
@@ -1922,7 +1924,12 @@ function setRecState(st) {
     refreshCalls().then(() => {
       if (here) refreshShown(true);
       else if (open && st.name) location.hash = `#/rec/${enc(st.name)}`;
-    });
+    }).catch(() => {});  // not listed: the next poll asks again, below
+  } else if (missingCall(st, calls.map(c => c.name), listedFor)) {
+    // The transition above was missed, or its fetch failed (2026-12-29: a call recorded and
+    // transcribed stayed out of the sidebar until the app was restarted).
+    const name = st.name;
+    refreshCalls().then(() => { listedFor = name; }).catch(() => {});
   }
 }
 

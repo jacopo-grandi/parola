@@ -186,9 +186,17 @@ function startedRecording(prevState, newState) {
   return newState === "recording" && prevState !== "recording";
 }
 
+function missingCall(st, names, asked) {
+  // The call the engine has finished is not in the sidebar: the list is stale. A window can
+  // miss the transcribing → done transition (its timers pause while it is hidden) or fail the
+  // one fetch that follows it; the state stays "done", so any later poll can tell. ``asked``
+  // is the call the list was already re-read for: a call deleted since is not asked again.
+  return st.state === "done" && !!st.name && st.name !== asked && !names.includes(st.name);
+}
+
 // In the browser these are plain globals shared with app.js; in Node the tests import them.
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { clock, minutes, speedLabel, gigabytes, dayOf, groupOf, shortWhen,
                      fold, forms, findMatches, doubtfulRuns, repeatUnit, repeatedRuns,
-                     wordLoop, pickRun, playbackGain, startedRecording };
+                     wordLoop, pickRun, playbackGain, startedRecording, missingCall };
 }

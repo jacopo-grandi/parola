@@ -7,7 +7,7 @@ const assert = require("node:assert/strict");
 
 const { clock, minutes, speedLabel, gigabytes, dayOf, groupOf, shortWhen,
         fold, forms, findMatches, doubtfulRuns, repeatUnit, repeatedRuns, wordLoop, pickRun,
-        playbackGain, startedRecording } =
+        playbackGain, startedRecording, missingCall } =
   require("../src/parola/app/static/helpers.js");
 
 // ---------------------------------------------------------------- formatting
@@ -330,4 +330,18 @@ test("startedRecording: only the transition into recording counts", () => {
   assert.equal(startedRecording("recording", "transcribing"), false);
   assert.equal(startedRecording("idle", "idle"), false);
   assert.equal(startedRecording("transcribing", "done"), false);
+});
+
+test("missingCall: a finished call the sidebar does not list", () => {
+  const done = { state: "done", name: "call-b" };
+  assert.equal(missingCall(done, ["call-a"], null), true);            // transition missed
+  assert.equal(missingCall(done, [], null), true);
+  assert.equal(missingCall(done, ["call-a", "call-b"], null), false);  // already listed
+  assert.equal(missingCall(done, ["call-a"], "call-b"), false);        // asked once: deleted since
+  assert.equal(missingCall(done, ["call-a"], "call-a"), true);         // asked for an older call
+  assert.equal(missingCall({ state: "transcribing", name: "call-b" }, ["call-a"], null), false);
+  assert.equal(missingCall({ state: "recording", name: "call-b" }, ["call-a"], null), false);
+  assert.equal(missingCall({ state: "idle", name: null }, ["call-a"], null), false);
+  assert.equal(missingCall({ state: "done", name: null }, ["call-a"], null), false);
+  assert.equal(missingCall({ state: "done", name: "" }, ["call-a"], null), false);
 });
