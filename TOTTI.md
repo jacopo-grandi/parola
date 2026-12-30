@@ -20,7 +20,7 @@ transcript itself is in [`METHODOLOGY.md`](METHODOLOGY.md).
 | Quality on calls | chrF 54.3 on 406 hand-translated pairs, +2.1 over the base model |
 | General register | chrF 57.5 on FLORES-200, within 0.1 of the base |
 | Live subtitles | final Italian text ~3.4 s after the words are spoken; the dimmed English tail ~1.75 s |
-| Weights | not published; without them the app falls back to plain Opus-MT, converted by hand ([README](README.md#reading-the-transcripts)) |
+| Weights | [`jacopo-grandi/totti-en-it`](https://huggingface.co/jacopo-grandi/totti-en-it) on Hugging Face, tag `v1`, CC BY 4.0; downloaded by the app with the speech models |
 
 ## How it works
 
@@ -302,8 +302,6 @@ references are Whisper-seeded, which favours Whisper and is why the gate is rela
   every engine translates alike, so part of every gap is ASR, not translation.
 - **English to Italian only.** Italian to English is the same loop in the other direction, not
   started.
-- **No public weights.** The distilled model is not published; a fresh install gets plain
-  Opus-MT, converted by hand.
 - **One machine.** Speeds are measured on an M4 Pro, on the CPU, one engine at a time.
 
 ## Models and data
@@ -314,7 +312,7 @@ references are Whisper-seeded, which favours Whisper and is why the gate is rela
 | MADLAD-400-3B-MT | distillation teacher (training only) | Apache-2.0 |
 | AMI and ICSI transcripts | distillation sources (training only) | CC BY 4.0 |
 | Tatoeba | human anchor of v1 (training), public test set | CC BY 2.0 FR |
-| Europarl | human anchor of v1 (training only) | no known copyright restrictions (statmt.org) |
+| Europarl | human anchor of v1 (training only) | reuse authorised with the source acknowledged (European Parliament legal notice); no known copyright restrictions (statmt.org) |
 | FLORES-200 devtest | general-register guard | CC BY-SA 4.0 |
 | NTREX-128 | public test set | CC BY-SA 4.0 |
 | Qwen3-4B-Instruct | teacher comparison only | Apache-2.0 |
@@ -323,6 +321,12 @@ references are Whisper-seeded, which favours Whisper and is why the gate is rela
 | Opus-MT tc-big en-it | comparison only | not recorded yet in the manifest |
 | Apple Translation | comparison only | part of macOS, nothing downloaded or redistributed |
 
-None of these is bundled with the app. The training package (Colab notebooks, configuration,
+None of these is bundled with the app. The ToTTI v1 weights derive from the first five rows
+of this table (Opus-MT, MADLAD's translations of AMI and ICSI, Tatoeba, Europarl),
+all of which allow redistribution with attribution, and no private recording: they are
+published under CC BY 4.0 as
+[`jacopo-grandi/totti-en-it`](https://huggingface.co/jacopo-grandi/totti-en-it), with every
+attribution in the [model card](training/totti/MODEL_CARD.md). The training sources and their
+licences are recorded in [`data/manifests/totti-train.jsonl`](data/manifests/totti-train.jsonl). The training package (Colab notebooks, configuration,
 the scoring that runs at home) is in [`training/totti/`](training/totti/README.md); every
 measurement above has its report in [`results/`](results/).

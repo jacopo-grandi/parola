@@ -31,8 +31,8 @@ The script asks before installing anything. It:
 3. builds the capture helper and the app, `dist/PAROLA.app`;
 4. offers to copy the app to /Applications, then to open it.
 
-On the first start the app asks to download the speech models (about 4.2 GB, once), with a
-progress bar. The first recording asks for the microphone and for system audio: allow both.
+On the first start the app asks to download the speech and translation models (about 4.2 GB,
+once), with a progress bar. The first recording asks for the microphone and for system audio: allow both.
 
 The app is built on your Mac, so macOS opens it without the "unidentified developer" warning.
 Keep the folder where it is: the app runs the engine from there, and your calls stay in
@@ -63,8 +63,8 @@ Quit the app (menu bar icon → Esci), then delete:
 - the folder you cloned. **This deletes your calls too** (`data/private/calls`): copy them first
   if you want to keep them;
 - the models: `~/.cache/huggingface/hub/models--mlx-community--whisper-large-v3-turbo`,
-  `~/.cache/huggingface/hub/models--mlx-community--parakeet-tdt-0.6b-v3` and
-  `~/.cache/parola`.
+  `~/.cache/huggingface/hub/models--mlx-community--parakeet-tdt-0.6b-v3`,
+  `~/.cache/huggingface/hub/models--jacopo-grandi--totti-en-it` and `~/.cache/parola`.
 
 ## If something goes wrong
 

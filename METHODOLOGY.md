@@ -438,11 +438,12 @@ not ship: [`TOTTI.md`](TOTTI.md).
 | pyannote segmentation 3.0 (sherpa-onnx export) | who speaks | MIT | 6 MB |
 | WeSpeaker VoxCeleb ResNet34-LM | who speaks | CC BY 4.0 | 27 MB |
 | wordfreq | titles, glossary | Apache-2.0 (data CC BY-SA 4.0) | in the package |
-| Opus-MT en-it (CTranslate2 conversion) | translation: the base, and the starting point of the ToTTI student (v1, α = 0.5 interpolation; weights not published) | Apache-2.0 (model card; CC BY 4.0 on the OPUS-MT repository) | 87 MB |
+| ToTTI v1 (ours, CTranslate2 int8) | translation: Opus-MT en-it fine-tuned on distilled and human pairs, α = 0.5 interpolation; on Hugging Face as `jacopo-grandi/totti-en-it` | CC BY 4.0 | 91 MB |
+| Opus-MT en-it (CTranslate2 conversion) | translation: the base of ToTTI, and the fallback when ToTTI is not on disk | Apache-2.0 (model card; CC BY 4.0 on the OPUS-MT repository) | not downloaded |
 | MADLAD-400-3B-MT (training only) | distillation teacher | Apache-2.0 | not bundled |
 | Qwen3-4B-Instruct (evaluation only) | teacher comparison | Apache-2.0 | not bundled |
 | AMI and ICSI transcripts (training only) | distillation sources | CC BY 4.0 | not bundled |
-| Tatoeba and Europarl (training only) | human anchor of the v1 student | Tatoeba CC BY 2.0 FR; Europarl: no known copyright restrictions (statmt.org) | not bundled |
+| Tatoeba and Europarl (training only) | human anchor of the v1 student | Tatoeba CC BY 2.0 FR (OPUS package); Europarl: reuse authorised with the source acknowledged (European Parliament legal notice) | not bundled |
 | FLORES-200 devtest (evaluation only) | translation regression set | CC BY-SA 4.0 | not bundled |
 | CrisperWhisper 2.0 (optional, evaluation only) | comparison | non-commercial | not bundled |
 

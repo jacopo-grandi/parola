@@ -37,8 +37,9 @@ Status: in development; the native Mac app works. Looking for the **Windows vers
   transcripts (AMI, ICSI) for it, with human translations from Tatoeba and Europarl as an
   anchor, then blended with the starting weights so its general Italian holds. It runs on the
   CPU, at the speed of the model it started from, and never changes the verbatim transcript.
-  The ToTTI weights are not published; without them the same buttons work on plain Opus-MT,
-  converted once by hand ([how](#reading-the-transcripts)). How it was trained and measured:
+  The ToTTI weights are on Hugging Face
+  ([`jacopo-grandi/totti-en-it`](https://huggingface.co/jacopo-grandi/totti-en-it), CC BY 4.0)
+  and come with the first download (91 MB). How it was trained and measured:
   [`TOTTI.md`](TOTTI.md).
 
 ## What it looks like
@@ -99,8 +100,8 @@ On an Apple Silicon Mac with macOS 14.2 or later:
 2. **Open P.A.R.O.L.A.** from /Applications (or Launchpad, Spotlight). It lives in the menu bar
    too: closing the window keeps it ready to record.
 3. **Download the models.** On the first start a "Prima di iniziare" screen shows up by itself:
-   it lists the speech models, their licences and sizes (about 4.2 GB, once), and downloads them
-   only when you press **Scarica i modelli**, with a progress bar. After that, nothing goes over
+   it lists the speech and translation models, their licences and sizes (about 4.2 GB, once),
+   and downloads them only when you press **Scarica i modelli**, with a progress bar. After that, nothing goes over
    the network.
 4. **Record.** Press **Registra** in the window or in the menu bar. The first time, macOS asks
    for the microphone and for system audio: allow both. A small floating recorder stays on top
@@ -204,15 +205,18 @@ kept as `<name>.asr.json`. Export as txt, md, docx, json, or PDF through the bro
 **English calls in Italian (experimental).** With an English→Italian model on disk, the **IT**
 toggle in a call shows the Italian translation under each English line, and the **CC** button
 on the floating recorder writes live Italian subtitles under it, during a recording or without
-recording anything. The translation is derived from the verbatim and never changes it. The app
-does not download a translation model. It uses the ToTTI model, distilled from MADLAD-400-3B-MT
-into Opus-MT, when it is in `data/models/opus-mt-en-it-totti-v1-ct2`: those weights are trained
-with the package in `training/totti/` and are not published. Otherwise it uses plain
-Opus-MT: convert Helsinki-NLP/opus-mt-en-it (Apache-2.0 on its model card, CC-BY 4.0 in the
-OPUS-MT repository) to CTranslate2 int8 into `data/models/opus-mt-en-it-ct2` with
-`training/totti/convert.sh`, in a separate environment with `ctranslate2` and `transformers`.
-With neither on disk, the toggles stay hidden. How the engine was chosen, trained and measured
-is in [TOTTI.md](TOTTI.md).
+recording anything. The translation is derived from the verbatim and never changes it. The
+engine is ToTTI v1, distilled from MADLAD-400-3B-MT into Opus-MT and published on Hugging Face
+as [`jacopo-grandi/totti-en-it`](https://huggingface.co/jacopo-grandi/totti-en-it) (CC BY 4.0,
+91 MB). The app downloads it with the speech models, pinned to the tag `v1` and checked file by
+file against its SHA-256; an install that already has the speech models is offered it alone,
+once. Calls never wait for it: if the download fails, recording and transcription work as usual
+and the dialog offers to retry. Without ToTTI the app uses plain Opus-MT if you convert it:
+Helsinki-NLP/opus-mt-en-it (Apache-2.0 on its model card, CC-BY 4.0 in the OPUS-MT repository)
+to CTranslate2 int8 into `data/models/opus-mt-en-it-ct2` with `training/totti/convert.sh`, in a
+separate environment with `ctranslate2` and `transformers`. With neither, the toggles stay
+hidden. How the engine was chosen, trained and measured is in [TOTTI.md](TOTTI.md); how the
+weights are published, in [`training/totti/PUBLISH.md`](training/totti/PUBLISH.md).
 
 ### Writing reference transcripts
 
