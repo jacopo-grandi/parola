@@ -13,7 +13,7 @@ other way around.
 How it is measured, which models it uses and why: [`METHODOLOGY.md`](METHODOLOGY.md); the
 translation into Italian has its own page, with every engine compared: [`TOTTI.md`](TOTTI.md).
 
-Status: in development; the native Mac app works.
+Status: in development; the native Mac app works. Looking for the **Windows version**? It lives in its own repository, [`jacopo-grandi/parola-windows`](https://github.com/jacopo-grandi/parola-windows): the two projects are separate and linked, and no Windows code lives in this one.
 
 ![The demo call in P.A.R.O.L.A.: the transcript with the voice named, the calls in the sidebar, and the player with every doubt reviewed](docs/assets/screenshots/call.png)
 
