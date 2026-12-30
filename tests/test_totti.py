@@ -458,13 +458,54 @@ def test_default_model_dir_prefers_the_newest_student(tmp_path: Path, monkeypatc
     monkeypatch.setattr(tr, "BASE_DIR", base)
     monkeypatch.setattr(tr, "V0_DIR", v0)
     monkeypatch.setattr(tr, "STUDENT_DIR", student)
+    hub = {"dir": None}
+    monkeypatch.setattr(tr, "hub_dir", lambda: hub["dir"])
     assert tr.default_model_dir() == base  # no student on disk: the base
     v0.mkdir()
     (v0 / "model.bin").write_bytes(b"x")
     assert tr.default_model_dir() == v0  # only the old student: still an accepted engine
+    hub["dir"] = tmp_path / "snapshots" / "abc123"
+    assert tr.default_model_dir() == hub["dir"]  # v1 from Hugging Face wins over v0
     student.mkdir()
     (student / "model.bin").write_bytes(b"x")
-    assert tr.default_model_dir() == student  # v1 wins over v0
+    assert tr.default_model_dir() == student  # v1 in data/models first: no download needed
+
+
+def test_v1_has_one_engine_name_wherever_it_lives(tmp_path: Path, monkeypatch):
+    from parola.totti import translator as tr
+
+    snapshot = tmp_path / "snapshots" / "abc123"
+    snapshot.mkdir(parents=True)
+    (snapshot / "model.bin").write_bytes(b"x")
+    monkeypatch.setattr(tr, "STUDENT_DIR", tmp_path / "absent")
+    monkeypatch.setattr(tr, "V0_DIR", tmp_path / "absent-v0")
+    monkeypatch.setattr(tr, "hub_dir", lambda: snapshot)
+    t = tr.Translator()  # looked up again until loaded: a download mid-session is picked up
+    assert t.model_dir == snapshot and t.available()
+    assert t.name == "opus-mt-en-it-totti-v1-ct2"  # cached translations stay valid
+
+
+def test_mismatched_files_checks_every_digest(tmp_path: Path, monkeypatch):
+    import hashlib
+
+    from parola.totti import translator as tr
+
+    monkeypatch.setattr(tr, "TOTTI_SHA256", {"a": hashlib.sha256(b"A").hexdigest(),
+                                             "b": hashlib.sha256(b"B").hexdigest(),
+                                             "c": hashlib.sha256(b"C").hexdigest()})  # fmt: skip
+    (tmp_path / "a").write_bytes(b"A")
+    (tmp_path / "b").write_bytes(b"changed")
+    assert tr.mismatched_files(tmp_path) == ["b", "c"]  # changed, and missing
+
+
+def test_the_published_digests_match_the_shipped_weights():
+    from parola.totti import translator as tr
+
+    if not (tr.STUDENT_DIR / "model.bin").exists():
+        pytest.skip("ToTTI v1 not on this machine")
+    assert tr.mismatched_files(tr.STUDENT_DIR) == []
+    sizes = sum((tr.STUDENT_DIR / f).stat().st_size for f in tr.TOTTI_SHA256)
+    assert sizes == tr.TOTTI_BYTES
 
 
 def test_switching_engine_invalidates_the_cache(tmp_path: Path):

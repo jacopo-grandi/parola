@@ -26,6 +26,11 @@ function gigabytes(bytes) {
                                                  maximumFractionDigits: 1 }) + " GB";
 }
 
+// A download of any size: megabytes below one gigabyte (ToTTI alone is 91 MB, not "0,1 GB").
+function byteSize(bytes) {
+  return bytes < 1e9 ? `${Math.max(1, Math.round(bytes / 1e6))} MB` : gigabytes(bytes);
+}
+
 // ---------------------------------------------------------------- dates in the sidebar
 
 function dayOf(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
@@ -196,7 +201,7 @@ function missingCall(st, names, asked) {
 
 // In the browser these are plain globals shared with app.js; in Node the tests import them.
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { clock, minutes, speedLabel, gigabytes, dayOf, groupOf, shortWhen,
+  module.exports = { clock, minutes, speedLabel, gigabytes, byteSize, dayOf, groupOf, shortWhen,
                      fold, forms, findMatches, doubtfulRuns, repeatUnit, repeatedRuns,
                      wordLoop, pickRun, playbackGain, startedRecording, missingCall };
 }

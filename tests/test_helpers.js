@@ -5,7 +5,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { clock, minutes, speedLabel, gigabytes, dayOf, groupOf, shortWhen,
+const { clock, minutes, speedLabel, gigabytes, byteSize, dayOf, groupOf, shortWhen,
         fold, forms, findMatches, doubtfulRuns, repeatUnit, repeatedRuns, wordLoop, pickRun,
         playbackGain, startedRecording, missingCall } =
   require("../src/parola/app/static/helpers.js");
@@ -55,6 +55,17 @@ test("gigabytes: one decimal, Italian comma", () => {
     [33e6, "0,0 GB"],     // only totals are shown this way, never single small models
     [0, "0,0 GB"],
   ]) assert.equal(gigabytes(bytes), expected, `gigabytes(${bytes})`);
+});
+
+test("byteSize: megabytes below a gigabyte, gigabytes from there", () => {
+  for (const [bytes, expected] of [
+    [90951232, "91 MB"],  // ToTTI alone
+    [33489000, "33 MB"],
+    [400e3, "1 MB"],      // never "0 MB" for something still to download
+    [999e6, "999 MB"],
+    [1e9, "1,0 GB"],
+    [4.25e9, "4,3 GB"],
+  ]) assert.equal(byteSize(bytes), expected, `byteSize(${bytes})`);
 });
 
 // ---------------------------------------------------------------- dates in the sidebar

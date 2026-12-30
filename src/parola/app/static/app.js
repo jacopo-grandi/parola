@@ -2204,8 +2204,12 @@ const MODELS = [
   ["Parakeet v3", "La seconda opinione sulle parole dubbie · NVIDIA, CC BY 4.0", "2,5 GB"],
   ["Voci", "Chi parla quando · pyannote (MIT) e WeSpeaker (CC BY 4.0)", "33 MB"],
 ];
-let models = { state: "ready" };
+// The translation rides along (decision 0064) but is never needed for a call: its own state.
+const TOTTI = ["ToTTI", "La traduzione in italiano delle call in inglese · CC BY 4.0", "91 MB"];
+const TOTTI_LATER = "tottiLater";   // "Più tardi" on ToTTI alone: not asked again
+let models = { state: "ready", translation: "ready" };
 let setupLater = false;   // "Più tardi": the calls already here can still be read
+let setupFull = false;    // the first download is running: same dialog until ToTTI is done too
 let setupTimer = null;
 const $setup = el("div", { class: "modal", hidden: true, role: "dialog", "aria-modal": "true",
                            "aria-labelledby": "setup-title" });
@@ -2218,35 +2222,64 @@ function modelsReady() {
   return false;
 }
 
+function tottiDeclined() {
+  try { return localStorage.getItem(TOTTI_LATER) === "1"; } catch (e) { return false; }
+}
+
+function setupLaterClicked(speech) {
+  setupLater = true;
+  if (!speech) try { localStorage.setItem(TOTTI_LATER, "1"); } catch (e) { /* asked again */ }
+  renderSetup();
+}
+
 function renderSetup() {
   const st = models.state;
-  $setup.hidden = st === "ready" || (setupLater && st !== "downloading");
+  const tr = models.translation || "ready";
+  const speech = st !== "ready";
+  const downloading = st === "downloading" || tr === "downloading";
+  const offerTotti = !speech && tr !== "ready" && !tottiDeclined();
+  if (st === "downloading") setupFull = true;
+  else if (!downloading) setupFull = false;
+  $setup.hidden = !downloading && (speech ? setupLater : !offerTotti || setupLater);
   if ($setup.hidden) return;
+  const full = speech || setupFull;
+  const list = full ? [...MODELS] : [];
+  if (tr !== "ready" || setupFull) list.push(TOTTI);
+  const intro = full
+    ? "P.A.R.O.L.A. trascrive tutto su questo Mac. Per farlo le servono i modelli di " +
+      `riconoscimento vocale e di traduzione: circa ${byteSize(models.total)}, da scaricare una volta ` +
+      "sola da Hugging Face e GitHub. Dopo, funziona senza rete."
+    : "P.A.R.O.L.A. può tradurre in italiano le call in inglese, sotto ogni battuta e nei " +
+      `sottotitoli dal vivo, con il suo modello ToTTI: ${byteSize(models.total)} da scaricare ` +
+      "una volta sola da Hugging Face. Dopo, funziona senza rete.";
   const card = el("div", { class: "modal-card" },
-    el("h2", { id: "setup-title" }, "Prima di iniziare"),
-    el("p", {}, "P.A.R.O.L.A. trascrive tutto su questo Mac. Per farlo le servono i modelli di " +
-                `riconoscimento vocale: circa ${gigabytes(models.total)}, da scaricare una volta ` +
-                "sola da Hugging Face e GitHub. Dopo, funziona senza rete."),
-    el("ul", { class: "setup-models" }, ...MODELS.map(([name, what, size]) =>
+    el("h2", { id: "setup-title" }, full ? "Prima di iniziare" : "Traduzione in italiano"),
+    el("p", {}, intro),
+    el("ul", { class: "setup-models" }, ...list.map(([name, what, size]) =>
       el("li", {}, el("span", {}, name, el("small", {}, what)), el("span", { class: "size" }, size)))));
-  if (st === "downloading") {
+  if (downloading) {
     const pct = models.total ? Math.min(99, Math.floor((models.done / models.total) * 100)) : 0;
     const bar = el("i");
     bar.style.width = `${pct}%`;
     card.append(el("div", { class: "setup-bar" }, bar),
       el("div", { class: "setup-progress" },
-         `${gigabytes(models.done)} di ${gigabytes(models.total)} · ${pct}%`),
+         `${byteSize(models.done)} di ${byteSize(models.total)} · ${pct}%`),
       el("p", {}, "Puoi lasciare la finestra aperta e fare altro: il download continua."));
   } else {
     if (st === "error") {
       card.append(el("p", { class: "err" }, "Download non riuscito: controlla la connessione e " +
                                             "riprova. Quello già scaricato resta."),
                   el("p", { class: "setup-detail" }, models.message));
+    } else if (!speech && tr === "error") {
+      card.append(el("p", { class: "err" }, "La traduzione non è stata scaricata. Registrare e " +
+                                            "trascrivere funziona lo stesso."),
+                  el("p", { class: "setup-detail" }, models.translation_message));
     }
+    const retry = st === "error" || (!speech && tr === "error");
     card.append(el("div", { class: "modal-actions" },
-      el("button", { onclick: () => { setupLater = true; renderSetup(); } }, "Più tardi"),
+      el("button", { onclick: () => setupLaterClicked(speech) }, "Più tardi"),
       el("button", { class: "primary", onclick: startDownload },
-         st === "error" ? "Riprova" : "Scarica i modelli")));
+         retry ? "Riprova" : speech ? "Scarica i modelli" : "Scarica ToTTI")));
   }
   $setup.replaceChildren(card);
 }
@@ -2257,11 +2290,17 @@ async function startDownload() {
 
 function setModels(st) {
   const was = models.state;
+  const wasTr = models.translation;
   models = st;
   renderSetup();
   if (was === "downloading" && st.state === "ready") toast("Modelli pronti: puoi registrare.");
+  else if (wasTr === "downloading" && st.translation === "ready") {
+    toast("Traduzione pronta: nelle call in inglese c'è il pulsante IT.");
+  }
   clearTimeout(setupTimer);
-  if (st.state === "downloading") setupTimer = setTimeout(pollModels, 1000);
+  if (st.state === "downloading" || st.translation === "downloading") {
+    setupTimer = setTimeout(pollModels, 1000);
+  }
 }
 
 async function pollModels() {

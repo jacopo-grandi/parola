@@ -21,12 +21,69 @@ BASE_DIR = REPO_ROOT / "data" / "models" / "opus-mt-en-it-ct2"
 STUDENT_DIR = REPO_ROOT / "data" / "models" / "opus-mt-en-it-totti-v1-ct2"
 V0_DIR = REPO_ROOT / "data" / "models" / "opus-mt-en-it-totti-a30-ct2"
 
+# The same v1 weights, published on Hugging Face (decision 0064, CC BY 4.0) and downloaded
+# with the speech models. The tag is pinned and every file is checked against these digests
+# after the download: a moved tag or a changed file is refused, never loaded.
+TOTTI_REPO = "jacopo-grandi/totti-en-it"
+TOTTI_REVISION = "v1"
+TOTTI_NAME = STUDENT_DIR.name  # one engine name wherever v1 lives, so cached translations hold
+TOTTI_SHA256 = {
+    "config.json": "8f6496adfc930cbfecbe8281112197705c488fab47d34b4829b06d7f478909af",
+    "model.bin": "f6f27514916190a37295179a62e732804399c827241f6223429a5f5ef7192125",
+    "shared_vocabulary.json": "7b6e620b328335c4ed0e1d923fa2374f4caf004425008502aab3bf336deecc47",
+    "source.spm": "2efff2c37e51842c2817a6770280979b5dd803cebbe2928e576d42a888f89537",
+    "target.spm": "ef5b179cd5933782af78595099807b5c0156bd67665e4c3af425c7aec6d02d34",
+}
+TOTTI_BYTES = 90_951_232  # the five files, to say how much will be downloaded before asking
+
+
+def hub_dir() -> Path | None:
+    """The ToTTI v1 snapshot in the Hugging Face cache, or None if a file is missing.
+
+    Read from the cache only: no network (CLAUDE.md)."""
+    from huggingface_hub import try_to_load_from_cache
+
+    paths = [try_to_load_from_cache(TOTTI_REPO, f, revision=TOTTI_REVISION)
+             for f in TOTTI_SHA256]  # fmt: skip
+    if not all(isinstance(p, str) for p in paths):
+        return None
+    return Path(paths[0]).parent
+
+
+def totti_on_disk() -> bool:
+    """ToTTI v1 is on this Mac, in data/models or in the Hub cache: nothing to download."""
+    return (STUDENT_DIR / "model.bin").exists() or hub_dir() is not None
+
+
+def mismatched_files(folder: Path) -> list[str]:
+    """The ToTTI files in ``folder`` whose SHA-256 is not the published one."""
+    import hashlib
+
+    bad = []
+    for name, digest in TOTTI_SHA256.items():
+        path = folder / name
+        h = hashlib.sha256()
+        try:
+            with path.open("rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+        except OSError:
+            bad.append(name)
+            continue
+        if h.hexdigest() != digest:
+            bad.append(name)
+    return bad
+
 
 def default_model_dir() -> Path:
     """The newest accepted student on disk, otherwise the base Opus-MT."""
-    for d in (STUDENT_DIR, V0_DIR):
-        if (d / "model.bin").exists():
-            return d
+    if (STUDENT_DIR / "model.bin").exists():
+        return STUDENT_DIR
+    hub = hub_dir()
+    if hub is not None:
+        return hub
+    if (V0_DIR / "model.bin").exists():
+        return V0_DIR
     return BASE_DIR
 
 
@@ -37,18 +94,27 @@ BEAM_SIZE = 2
 
 
 class Translator:
-    """Opus-MT en-it on the CPU, loaded on first use."""
+    """Opus-MT en-it on the CPU, loaded on first use.
 
-    def __init__(self, model_dir: Path = MODEL_DIR) -> None:
-        self.model_dir = model_dir
+    Without an explicit ``model_dir`` the engine is looked up again until it is loaded, so
+    ToTTI downloaded while the app runs is used without a restart."""
+
+    def __init__(self, model_dir: Path | None = None) -> None:
+        self._fixed = model_dir
+        self._loaded = None
         self._translator = None
         self._source = None
         self._target = None
 
     @property
+    def model_dir(self) -> Path:
+        return self._loaded or self._fixed or default_model_dir()
+
+    @property
     def name(self) -> str:
         """The engine's name, recorded with every translation it produces."""
-        return self.model_dir.name
+        d = self.model_dir
+        return TOTTI_NAME if d == hub_dir() else d.name
 
     def available(self) -> bool:
         return (self.model_dir / "model.bin").exists()
@@ -57,11 +123,13 @@ class Translator:
         import ctranslate2
         import sentencepiece
 
+        d = self.model_dir
         self._translator = ctranslate2.Translator(
-            str(self.model_dir), device="cpu", inter_threads=1, intra_threads=4
+            str(d), device="cpu", inter_threads=1, intra_threads=4
         )
-        self._source = sentencepiece.SentencePieceProcessor(str(self.model_dir / "source.spm"))
-        self._target = sentencepiece.SentencePieceProcessor(str(self.model_dir / "target.spm"))
+        self._source = sentencepiece.SentencePieceProcessor(str(d / "source.spm"))
+        self._target = sentencepiece.SentencePieceProcessor(str(d / "target.spm"))
+        self._loaded = d
 
     def translate(self, texts: list[str]) -> list[str]:
         """The Italian for each English text, in the same order."""
@@ -120,3 +188,29 @@ class TeacherTranslator:
         """Free the ~3.5 GB: the next translate() loads again."""
         self._translator = None
         self._source = None
+
+
+def _check_hub() -> int:
+    """Download ToTTI v1 into a throwaway cache, as a fresh install would, and check it."""
+    import tempfile
+
+    from huggingface_hub import hf_hub_download
+
+    with tempfile.TemporaryDirectory() as cache:
+        for name in TOTTI_SHA256:
+            path = hf_hub_download(TOTTI_REPO, name, revision=TOTTI_REVISION, cache_dir=cache)
+        bad = mismatched_files(Path(path).parent)
+        if bad:
+            print(f"{TOTTI_REPO}@{TOTTI_REVISION}: SHA-256 mismatch: {', '.join(bad)}")
+            return 1
+        names = Translator(Path(path).parent).translate(["Good morning, everyone."])
+        print(f"{TOTTI_REPO}@{TOTTI_REVISION}: the five files match; test sentence: {names[0]}")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+
+    if sys.argv[1:] != ["--check-hub"]:
+        sys.exit("usage: python -m parola.totti.translator --check-hub")
+    sys.exit(_check_hub())

@@ -34,3 +34,4 @@ def models_on_disk(monkeypatch):
     """The app believes the speech models are downloaded, whatever this machine has; the first
     download itself is tested with fakes (test_model_download.py)."""
     monkeypatch.setattr("parola.models.models_ready", lambda: True)
+    monkeypatch.setattr("parola.models.translation_ready", lambda: True)
