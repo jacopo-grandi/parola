@@ -77,4 +77,6 @@ count. Thresholds live in `config.yaml` under `guardrail`.
 ## Licence of the resulting weights
 
 Follows the data (CLAUDE.md): base weights Apache 2.0 / CC BY 4.0, training pairs CC BY 4.0
-derivatives with Apache 2.0 teacher outputs — distributable, when publishing is decided.
+derivatives with Apache 2.0 teacher outputs, Tatoeba CC BY 2.0 FR and Europarl with the source
+acknowledged (sources in `data/manifests/totti-train.jsonl`). v1 is published under CC BY 4.0:
+model card in [`MODEL_CARD.md`](MODEL_CARD.md), steps in [`PUBLISH.md`](PUBLISH.md).
