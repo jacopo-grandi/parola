@@ -1,4 +1,4 @@
-"""ToTTI — Tool To Translate Italian: live EN→IT subtitles (decision 0038).
+"""ToTTI — Tool To Translate in Italian: live EN→IT subtitles (decision 0038).
 
 While a call is being recorded, the tail of the growing system-channel wav is transcribed
 with Whisper and translated into Italian locally. The lines are ephemeral and never touch

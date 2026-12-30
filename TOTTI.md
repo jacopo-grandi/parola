@@ -1,7 +1,7 @@
 # ToTTI — English calls in Italian
 
-ToTTI (Tool To Translate Italian) is the translation layer of P.A.R.O.L.A.: English calls can be
-followed in Italian. The **IT** toggle in a call shows the Italian translation under each
+ToTTI (Tool To Translate in Italian) is the translation layer of P.A.R.O.L.A.: English calls can
+be followed in Italian. The **IT** toggle in a call shows the Italian translation under each
 English line, and the **CC** button on the floating recorder writes live Italian subtitles,
 during a recording or without recording anything. It is experimental, and everything here runs
 on the Mac, like the rest of the app.

@@ -29,7 +29,7 @@ Status: in development; the native Mac app works. Looking for the **Windows vers
   without an answer, stops and transcribes after a minute. Muting does not count, and it never
   starts recording without a click. Switch it off from the menu bar with **Proponi di
   registrare le call**, or stop it for one app from the **…** menu.
-- **ToTTI: English calls in Italian (experimental).** ToTTI (Tool To Translate Italian) puts
+- **ToTTI: English calls in Italian (experimental).** ToTTI (Tool To Translate in Italian) puts
   the Italian translation under each English line with the **IT** toggle of a call, and writes
   live Italian subtitles under the floating recorder with **CC**, while recording or without
   recording anything. Its engine is its own model: a small student (78M parameters, started

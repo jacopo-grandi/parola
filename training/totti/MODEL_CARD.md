@@ -32,7 +32,7 @@ model-index:
 
 # ToTTI v1 — English to Italian for transcribed speech
 
-ToTTI (Tool To Translate Italian) is the translation engine of
+ToTTI (Tool To Translate in Italian) is the translation engine of
 [P.A.R.O.L.A.](https://github.com/jacopo-grandi/parola), a local transcription app for Apple
 Silicon Macs. It translates English speech recognition output into Italian, one sentence at a
 time, for an Italian view of English calls and for live subtitles. It is small on purpose: it
