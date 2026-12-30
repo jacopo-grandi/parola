@@ -99,6 +99,30 @@ How to read it:
   with an OS update, with no weights to version or fix, and it runs headless only from macOS 26.
   Its FLORES score is indicative only, since a public set may have been seen in training.
 
+## On public speech recognition output
+
+No public English→Italian set of transcribed meetings exists; the closest is
+[Europarl-ST](https://mllp.upv.es/europarl-st/) (v1.1, CC BY-NC 4.0, evaluation only): real
+European Parliament speeches with their official Italian translations. Each speech transcribed
+by the app's Whisper, the 25 segments overlapping ToTTI's Europarl pairs removed (1,105 left),
+the gate (beat the base, ahead in ≥ 95% of resamples) written before measuring:
+
+| engine | Whisper transcript | official transcript | sentences/s |
+|---|---|---|---|
+| Opus-MT en-it (base) | 57.9 | 62.0 | 47 |
+| ToTTI v0 | 57.5 | 61.0 | 49 |
+| **ToTTI v1** | **58.6** | 62.1 | 45 |
+| Opus-MT tc-big en-it | 58.9 | 62.5 | 16 |
+| MADLAD-400-3B-MT | 61.1 | 64.4 | 2.1 |
+
+**Gate passed: +0.7 over the base on speech recognition output** (interval [+0.3, +1.1], ahead
+in every resample), **+0.1 on the clean transcript** (within noise). What the fine-tuning
+taught is robustness to recognition errors, not better translation of clean text: they cost
+the base 4.1 points and v1 3.4. The gain is small on formal speech, as on the council slice
+above; the base may also have seen most of these sentences (Europarl is in OPUS, and only 75
+segments share no 8 words with it). v0, without the human anchor, is below the base here
+([report](results/2026-12-30-totti-europarl-st.md)).
+
 ## On public test sets
 
 Measured at home under the same conditions (chrF2 / spBLEU, sacrebleu 2.6.0):
