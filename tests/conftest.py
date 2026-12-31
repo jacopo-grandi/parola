@@ -34,4 +34,14 @@ def models_on_disk(monkeypatch):
     """The app believes the speech models are downloaded, whatever this machine has; the first
     download itself is tested with fakes (test_model_download.py)."""
     monkeypatch.setattr("parola.models.models_ready", lambda: True)
+    monkeypatch.setattr("parola.models.second_ready", lambda: True)
     monkeypatch.setattr("parola.models.translation_ready", lambda: True)
+
+
+@pytest.fixture(autouse=True)
+def model_choice_file(monkeypatch, tmp_path_factory):
+    """Tests never read or write the person's own choice of models (decision 0065): each one
+    starts from the suggested models, in a file of its own."""
+    path = tmp_path_factory.mktemp("choice") / "models.json"
+    monkeypatch.setenv("PAROLA_MODELS_FILE", str(path))
+    return path

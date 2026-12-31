@@ -35,12 +35,18 @@ _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 def default_backends() -> tuple:
-    from parola.asr import DEFAULT_MODEL, MLXWhisperBackend
-    from parola.asr.parakeet_backend import PARAKEET_MODEL, ParakeetBackend
+    """Whisper and the second opinion chosen in the app (decision 0065), read at each call so a
+    change applies to the next one. No second opinion when the person did without it or it is
+    still downloading: the call is not held up for it."""
+    from parola import model_choice
+    from parola.asr import MLXWhisperBackend
+    from parola.asr.parakeet_backend import ParakeetBackend
     from parola.models import offline_if_cached
 
-    offline_if_cached([DEFAULT_MODEL, PARAKEET_MODEL])
-    return MLXWhisperBackend(vad=True), ParakeetBackend()
+    speech = model_choice.load()["speech"]
+    second = model_choice.chosen_ready("second")
+    offline_if_cached([speech] + ([second] if second else []))
+    return MLXWhisperBackend(speech, vad=True), ParakeetBackend(second) if second else None
 
 
 class SessionError(RuntimeError):
@@ -208,10 +214,13 @@ class RecordingSession:
             self._revision += 1  # the app fetches the text again when this changes
 
         try:
+            from parola.doubt import UNSURE_BELOW
+
             backend, second = self._backends()
             json_path, txt_path = transcribe_recording(
                 rec, backend, self.language, second=second, progress=progress, preview=preview,
-                two_people=self.two_people)  # fmt: skip
+                two_people=self.two_people,
+                unsure_below=None if second is not None else UNSURE_BELOW)  # fmt: skip
             with self._lock:  # a name given now waits for the lock, then goes to the file
                 if self._voice_names:
                     _write_voice_names(json_path, txt_path, self._voice_names)

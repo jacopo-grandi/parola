@@ -77,7 +77,9 @@ and can be dragged anywhere.
 &nbsp;<img src="docs/assets/screenshots/recorder-dot.png" alt="The recorder shrunk to a dot" width="40"></p>
 
 **Asked, never assumed.** On the first start the app says which models it needs and downloads
-them only when you agree. A file you import is asked its language.
+them only when you agree. Our models are suggested, but any model of the same family can take
+their place (a Hugging Face name or a folder on your Mac), and only the transcription one is
+required. A file you import is asked its language.
 
 ![The first-start screen listing the three models, their licences and sizes](docs/assets/screenshots/models.png)
 
@@ -100,9 +102,12 @@ On an Apple Silicon Mac with macOS 14.2 or later:
 2. **Open P.A.R.O.L.A.** from /Applications (or Launchpad, Spotlight). It lives in the menu bar
    too: closing the window keeps it ready to record.
 3. **Download the models.** On the first start a "Prima di iniziare" screen shows up by itself:
-   it lists the speech and translation models, their licences and sizes (about 4.2 GB, once),
-   and downloads them only when you press **Scarica i modelli**, with a progress bar. After that, nothing goes over
-   the network.
+   it lists the suggested models, their licences and sizes (about 4.2 GB, once), and downloads
+   them only when you press **Scarica**, with a progress bar. Only the transcription model is
+   required (1.6 GB): the second opinion on doubtful words, which also runs dictation, and the
+   translator can be left out or added later from the gear (**Modelli**), and each can be
+   replaced by a model of the same family, by Hugging Face name or folder. You can record as
+   soon as the transcription model is there. After that, nothing goes over the network.
 4. **Record.** Press **Registra** in the window or in the menu bar. The first time, macOS asks
    for the microphone and for system audio: allow both. A small floating recorder stays on top
    of your call; stop it and the transcript appears in the list. When another app starts using
@@ -133,7 +138,8 @@ uv run pre-commit install
 
 The first transcription downloads `mlx-community/whisper-large-v3-turbo` (~1.6 GB) and
 `mlx-community/parakeet-tdt-0.6b-v3` (~2.5 GB) from Hugging Face into the local cache, unless
-the app already did. After that, nothing goes over the network.
+the app already did. The command line always uses these two; the models chosen in the app apply
+to the app. After that, nothing goes over the network.
 
 ## Usage
 

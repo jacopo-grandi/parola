@@ -278,11 +278,19 @@ def drop_echo(mic: Transcript, system: Transcript) -> int:
     return dropped
 
 
-def mark_doubts(primary: Transcript, second: Transcript) -> int:
-    """Flag the words of ``primary`` that ``second`` does not confirm; returns how many."""
-    from parola.doubt import doubtful_words
+def mark_doubts(primary: Transcript, second: Transcript | None,
+                unsure_below: float | None = None) -> int:  # fmt: skip
+    """Flag the words of ``primary`` that ``second`` does not confirm; returns how many.
 
-    flagged = doubtful_words(primary, second)
+    Without ``second``, the words whose probability is under ``unsure_below`` (decision 0065)."""
+    from parola.doubt import doubtful_words, unsure_words
+
+    if second is not None:
+        flagged = doubtful_words(primary, second)
+    elif unsure_below is not None:
+        flagged = unsure_words(primary, unsure_below)
+    else:
+        return 0
     k = 0
     for seg in primary.segments:
         for w in seg.words:
@@ -316,14 +324,17 @@ WEIGHTS = {"primary": 3.0, "second": 1.2, "speakers": 3.4}
 
 def transcribe_recording(rec: Recording, backend: ASRBackend, language: str | None = None,
                          second: ASRBackend | None = None, progress=None,
-                         speakers: bool = True, preview=None,
-                         two_people: bool = False) -> tuple[Path, Path]:  # fmt: skip
+                         speakers: bool = True, preview=None, two_people: bool = False,
+                         unsure_below: float | None = None) -> tuple[Path, Path]:  # fmt: skip
     """Transcribe each channel and write <name>.json and <name>.txt next to the audio.
 
     With ``second``, each channel is also transcribed by a second system and the words of the
     primary transcript it does not confirm are marked as doubtful. On the test set Parakeet v3
     catches about two thirds of turbo's errors while flagging 12% of the words
     (results/2026-10-16-doubt-analisi.md).
+
+    Without ``second``, ``unsure_below`` flags the words Whisper itself was unsure of, a weaker
+    signal that needs no second model (decision 0065).
 
     With ``two_people`` the call had only the person recording and one other: the voices are not
     told apart, the other side is one voice (decision 0058).
@@ -483,6 +494,9 @@ def transcribe_recording(rec: Recording, backend: ASRBackend, language: str | No
             n = mark_doubts(whisper[channel], other)
             total = sum(len(seg.words) for seg in whisper[channel].segments)
             print(f"{channel}: {n} doubtful words out of {total}", file=sys.stderr)
+    elif unsure_below is not None:
+        for channel in with_speech:  # no model to run: only the probabilities already there
+            mark_doubts(whisper[channel], None, unsure_below)
     for channel in with_speech:
         shutil.rmtree(work[channel], ignore_errors=True)
     json_path = rec.out_dir / f"{rec.name}.json"

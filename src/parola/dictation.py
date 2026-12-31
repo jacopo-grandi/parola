@@ -3,8 +3,10 @@
 The native app records while the right Option key is held and posts the audio here when it is
 released. Parakeet v3 transcribes it (measured as accurate as Whisper turbo on dictation and five
 times faster: results/2026-12-02-dictation-engines.md), the unambiguous fillers are taken out,
-and the text goes back. The audio is written to a temporary file only for the model to read and
-is deleted at once: nothing is kept.
+and the text goes back. The Parakeet is the second opinion chosen in the app; when the person did
+without one, the speech model (a Whisper) dictates instead, slower but there (decision 0065).
+The audio is written to a temporary file only for the model to read and is deleted at once:
+nothing is kept.
 
 The model is loaded when the key goes down (so the person's speaking time hides the load), stays
 loaded between utterances and is released after ``IDLE_RELEASE`` seconds without dictating (a
@@ -45,7 +47,7 @@ def _frames(wav_bytes: bytes) -> int:
         return 0
 
 
-def parakeet_load() -> Any:
+def parakeet_load(spec: str | None = None) -> Any:
     """Parakeet from the disk cache, then one tiny decode of quiet noise: MLX compiles its
     kernels on the first pass, which made the first utterance of a session take 0.86 s instead
     of 0.14 (measured 2026-12-02). The key press calls this, so it happens while the person speaks.
@@ -55,10 +57,11 @@ def parakeet_load() -> Any:
     from parola.asr.parakeet_backend import PARAKEET_MODEL
     from parola.models import offline_if_cached
 
+    spec = spec or PARAKEET_MODEL
     # Without this, from_pretrained asks the Hugging Face Hub for the latest revision on every
     # load: a network request at runtime (everything must stay local once the models are here).
-    offline_if_cached([PARAKEET_MODEL])
-    model = from_pretrained(PARAKEET_MODEL)
+    offline_if_cached([spec])
+    model = from_pretrained(spec)
     with tempfile.TemporaryDirectory(prefix="parola-dictation-warm-") as tmp:
         wav = Path(tmp) / "warm.wav"
         wav.write_bytes(_quiet_noise(0.5))
@@ -88,6 +91,63 @@ def parakeet_text(model: Any, wav: Path) -> str:
     return model.transcribe(str(wav)).text.strip()
 
 
+def whisper_load(spec: str) -> Any:
+    """The chosen Whisper, a model instance of dictation's own (never mlx-whisper's shared one:
+    MLX ties arrays to the thread that made them), warmed up like Parakeet."""
+    import mlx.core as mx
+    from mlx_whisper.load_models import load_model
+
+    from parola.models import offline_if_cached
+
+    offline_if_cached([spec])
+    model = load_model(spec, dtype=mx.float16)
+    with tempfile.TemporaryDirectory(prefix="parola-dictation-warm-") as tmp:
+        wav = Path(tmp) / "warm.wav"
+        wav.write_bytes(_quiet_noise(0.5))
+        whisper_text(model, wav)
+    free_buffers()
+    return model
+
+
+def whisper_text(model: Any, wav: Path) -> str:
+    """Italian or English, picked on the first 30 s like a call's language (parola.asr.language),
+    then each 30 s window decoded greedily without timestamps: an utterance needs no more."""
+    import mlx.core as mx
+    from mlx_whisper.audio import N_FRAMES, N_SAMPLES, log_mel_spectrogram, pad_or_trim
+    from mlx_whisper.decoding import DecodingOptions, decode, detect_language
+
+    from parola.asr.language import choose
+    from parola.audio.vad import load_audio
+
+    samples, _ = load_audio(wav)
+    texts, language = [], None
+    for start in range(0, max(len(samples), 1), N_SAMPLES):
+        chunk = mx.array(samples[start : start + N_SAMPLES])
+        mel = log_mel_spectrogram(pad_or_trim(chunk), n_mels=model.dims.n_mels)
+        mel = pad_or_trim(mel, N_FRAMES, axis=-2)[None].astype(mx.float16)
+        if language is None:
+            _, probs = detect_language(model, mel)
+            language = choose([probs[0]])
+        result = decode(model, mel, DecodingOptions(language=language, without_timestamps=True))
+        texts.append(result[0].text.strip())
+    return " ".join(t for t in texts if t)
+
+
+def chosen_load() -> tuple[str, Any]:
+    """The chosen Parakeet if it is on disk, otherwise the chosen Whisper (decision 0065)."""
+    from parola import model_choice
+
+    second = model_choice.chosen_ready("second")
+    if second:
+        return "parakeet", parakeet_load(second)
+    return "whisper", whisper_load(model_choice.load()["speech"])
+
+
+def chosen_text(model: tuple[str, Any], wav: Path) -> str:
+    kind, m = model
+    return parakeet_text(m, wav) if kind == "parakeet" else whisper_text(m, wav)
+
+
 def free_buffers() -> None:
     from parola.asr import release_buffers
 
@@ -95,8 +155,8 @@ def free_buffers() -> None:
 
 
 class Dictation:
-    def __init__(self, load: Callable[[], Any] = parakeet_load,
-                 transcribe: Callable[[Any, Path], str] = parakeet_text,
+    def __init__(self, load: Callable[[], Any] = chosen_load,
+                 transcribe: Callable[[Any, Path], str] = chosen_text,
                  free: Callable[[], None] = free_buffers,
                  may_free: Callable[[], bool] = lambda: True,
                  idle_release: float = IDLE_RELEASE) -> None:  # fmt: skip
@@ -123,6 +183,11 @@ class Dictation:
     def transcribe(self, wav_bytes: bytes) -> dict:
         """``{"text", "raw", "ms"}`` for a 16 kHz mono wav; the audio is not kept."""
         return self._worker.submit(self._run, wav_bytes).result()
+
+    def forget(self) -> None:
+        """Drop the loaded model: the next utterance loads the one chosen now."""
+        with contextlib.suppress(RuntimeError):  # closed meanwhile
+            self._worker.submit(self._drop)
 
     def close(self) -> None:
         if self._timer is not None:
@@ -167,6 +232,13 @@ class Dictation:
     def _schedule_release(self) -> None:
         with contextlib.suppress(RuntimeError):  # closed meanwhile
             self._worker.submit(self._release)
+
+    def _drop(self) -> None:
+        if self._model is not None:
+            self._model = None
+            gc.collect()
+            if self._may_free():
+                self._free()
 
     def _release(self) -> None:
         # A timer that fired just before an utterance is stale: that utterance restarted it.

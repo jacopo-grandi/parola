@@ -70,15 +70,23 @@ def tools() -> str:
 
 
 def models() -> str:
-    from parola import diarize
-    from parola.models import _diarization_ready, _speech_ready
+    from parola import diarize, model_choice
+    from parola.models import _diarization_ready
 
     voices = (
         "voices ready"
         if diarize.available()
         else ("voices missing" if diarize.installed() else "voices: sherpa-onnx missing")
     )
-    speech = "speech models ready" if _speech_ready() else "speech models missing"
+    # The chosen model of each role (decision 0065), named so a report says which one ran.
+    roles = []
+    for role, spec in model_choice.load().items():
+        if spec is None:
+            roles.append(f"{role}: none")
+        else:
+            state = "ready" if model_choice.ready(role, spec) else "missing"
+            roles.append(f"{role} {model_choice.label(spec)} {state}")
+    speech = "; ".join(roles)
     return f"{speech}; {voices}" + ("" if _diarization_ready() else " (downloaded on first use)")
 
 

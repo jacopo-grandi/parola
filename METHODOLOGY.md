@@ -10,7 +10,9 @@ Apple Silicon Mac. It keeps what was said, as it was said: repetitions, truncati
 starts stay, and grammar is not fixed. Whisper large-v3-turbo writes the transcript (fidelity
 WER 4.8% in Italian and 5.3% in English on adjudicated references), a second model, Parakeet v3,
 marks the words it does not confirm (66% of turbo's errors flagged by marking 12% of the words),
-and the person reviews only those. Every correction is logged next to what the model had
+and the person reviews only those. The second model is optional: without it the words Whisper
+itself gave a probability under 0.8 are marked instead, a weaker signal (47% of the errors for
+14% of the words). Every correction is logged next to what the model had
 written, and these logs become a personal glossary that suggests the next corrections. Titles
 come from TF-IDF key phrases scored against the language, without a language model. English
 calls can be read in Italian: an 87 MB local model translates each line, a student distilled from

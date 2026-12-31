@@ -401,6 +401,21 @@ body.pip .rec-live.pip-bar { height: 100vh; border: 0; border-radius: 0; padding
                    font-size: var(--text-small); }
 .setup-models small { display: block; color: var(--fg-3); font-size: var(--text-caption); }
 .setup-models .size { color: var(--fg-2); font-variant-numeric: tabular-nums; flex: none; }
+.setup-models { gap: 12px; }
+.setup-models .setup-role { display: grid; justify-content: stretch; gap: 6px; font-size: var(--text-small); }
+.setup-role-head { display: flex; justify-content: space-between; gap: 12px; }
+.setup-check { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.setup-check input { margin: 3px 0 0; accent-color: var(--accent); }
+.setup-model { display: flex; gap: 10px; align-items: center; justify-content: space-between;
+               color: var(--fg-2); font-size: var(--text-caption); }
+.setup-model input { flex: 1; min-width: 0; padding: 6px 8px; border-radius: var(--radius);
+                     border: 1px solid var(--line); background: var(--raise); color: var(--fg);
+                     font: inherit; font-size: var(--text-small); }
+.setup-model input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.setup-model .link, .setup-role .link { padding: 0; background: none; color: var(--accent);
+                                        font-size: var(--text-caption); flex: none; }
+.setup-model .link:hover { text-decoration: underline; }
+.setup-role .setup-detail, .setup-role .err { font-size: var(--text-caption); }
 .setup-bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
 .setup-bar i { display: block; height: 100%; width: 0; background: var(--accent);
                transition: width 0.4s; }

@@ -70,6 +70,25 @@ def doubtful_words(primary: Transcript, second: Transcript, window: int = 0) -> 
     return flagged
 
 
+# Without a second opinion (decision 0065), the words Whisper itself gave a probability under this.
+# Measured on it-002 and en-002 (results/2026-12-02-doubt-confidence.md): 47% of turbo's errors
+# caught, 22% of the flags right, 13.7% of the words flagged, against Parakeet's 66% / 35% /
+# 12.4%. 0.8 is the threshold whose share of flagged words is closest to Parakeet's.
+UNSURE_BELOW = 0.8
+
+
+def unsure_words(primary: Transcript, threshold: float = UNSURE_BELOW) -> set[int]:
+    """Words of ``primary`` (global indices) whose probability is below ``threshold``."""
+    out: set[int] = set()
+    k = 0
+    for seg in primary.segments:
+        for w in seg.words:
+            if w.probability is not None and w.probability < threshold:
+                out.add(k)
+            k += 1
+    return out
+
+
 def error_words(primary: Transcript, reference: Transcript) -> set[int]:
     """Words of ``primary`` (global indices) involved in a fidelity error against ``reference``:
     the word itself is wrong or extra, or a reference word is missing next to it."""

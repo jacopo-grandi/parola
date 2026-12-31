@@ -88,6 +88,22 @@ def default_model_dir() -> Path:
 
 
 MODEL_DIR = default_model_dir()
+
+
+def chosen_model_dir() -> Path | None:
+    """The translation model chosen in the app (decision 0065): ToTTI as above, a model of the
+    person's own from its folder, or None when they did without translation or it is not on
+    disk yet."""
+    from parola import model_choice
+
+    spec = model_choice.load()["translation"]
+    if spec is None:
+        return None
+    if spec == TOTTI_REPO:
+        return default_model_dir()
+    return model_choice.folder("translation", spec)
+
+
 # Small beam: ~40 ms per sentence on CPU. Decoding parameters only change after a translation
 # test set exists (CLAUDE.md: measure first, then change).
 BEAM_SIZE = 2
@@ -97,7 +113,8 @@ class Translator:
     """Opus-MT en-it on the CPU, loaded on first use.
 
     Without an explicit ``model_dir`` the engine is looked up again until it is loaded, so
-    ToTTI downloaded while the app runs is used without a restart."""
+    ToTTI downloaded while the app runs is used without a restart. ``model_dir`` is None when
+    the person did without translation (decision 0065)."""
 
     def __init__(self, model_dir: Path | None = None) -> None:
         self._fixed = model_dir
@@ -107,23 +124,32 @@ class Translator:
         self._target = None
 
     @property
-    def model_dir(self) -> Path:
-        return self._loaded or self._fixed or default_model_dir()
+    def model_dir(self) -> Path | None:
+        return self._loaded or self._fixed or chosen_model_dir()
 
     @property
     def name(self) -> str:
         """The engine's name, recorded with every translation it produces."""
         d = self.model_dir
+        if d is None:
+            return ""
         return TOTTI_NAME if d == hub_dir() else d.name
 
     def available(self) -> bool:
-        return (self.model_dir / "model.bin").exists()
+        d = self.model_dir
+        return d is not None and (d / "model.bin").exists()
+
+    def forget(self) -> None:
+        """Let go of the loaded model: the next translation loads the one chosen now."""
+        self._loaded = self._translator = self._source = self._target = None
 
     def _load(self) -> None:
         import ctranslate2
         import sentencepiece
 
         d = self.model_dir
+        if d is None:
+            raise RuntimeError("no translation model chosen")
         self._translator = ctranslate2.Translator(
             str(d), device="cpu", inter_threads=1, intra_threads=4
         )

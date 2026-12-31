@@ -79,8 +79,15 @@ class Fetched(list):
     pass
 
 
-def missing(monkeypatch, voices=True, translation=True):
-    monkeypatch.setattr(models, "models_ready", lambda: False)
+WHISPER = "mlx-community/whisper-large-v3-turbo"
+PARAKEET = "mlx-community/parakeet-tdt-0.6b-v3"
+
+
+def missing(monkeypatch, hub, voices=True, second=True, translation=True):
+    """Nothing on disk but what the fake hub has fetched so far (and what is left out)."""
+    monkeypatch.setattr(models, "models_ready", lambda: (WHISPER, "weights.safetensors") in hub)
+    if second:
+        monkeypatch.setattr(models, "second_ready", lambda: (PARAKEET, "model.safetensors") in hub)
     if translation:
         from parola.totti import translator
 
@@ -98,64 +105,131 @@ def missing(monkeypatch, voices=True, translation=True):
 
 def wait(download, timeout=5.0):
     end = time.monotonic() + timeout
-    while "downloading" in (download.status()["state"], download.status()["translation"]):
+    while download.downloading():
         if time.monotonic() > end:
             break
         time.sleep(0.01)
     return download.status()
 
 
-SPEECH = [("mlx-community/whisper-large-v3-turbo", "weights.safetensors"),
-          ("mlx-community/parakeet-tdt-0.6b-v3", "config.json"),
-          ("mlx-community/parakeet-tdt-0.6b-v3", "model.safetensors")]  # fmt: skip
+SPEECH = [(WHISPER, "weights.safetensors")]
+SECOND = [(PARAKEET, "config.json"), (PARAKEET, "model.safetensors")]
 TOTTI_FETCHED = [(TOTTI, name) for name in TOTTI_FILES]
 
 
 def test_nothing_is_downloaded_before_asking(monkeypatch, hub):
-    from parola.totti.translator import TOTTI_BYTES
+    from parola import model_choice
 
-    missing(monkeypatch)
+    missing(monkeypatch, hub)
     d = models.ModelDownload()
-    assert d.status() == {"state": "missing", "done": 0,
-                          "total": models.APPROX_BYTES + TOTTI_BYTES, "message": "",
-                          "translation": "missing", "translation_message": ""}  # fmt: skip
+    st = d.status()
+    sizes = model_choice.SUGGESTED_BYTES
+    assert (st["state"], st["second"], st["translation"]) == ("missing",) * 3
+    assert st["done"] == 0 and st["total"] == sum(sizes.values()) + models.DIARIZATION_BYTES
+    assert st["choice"] == model_choice.SUGGESTED and st["sizes"] == sizes
     assert hub == []
 
 
 def test_download_counts_the_bytes_of_the_files_still_missing(monkeypatch, hub):
-    voices = missing(monkeypatch)
+    voices = missing(monkeypatch, hub)
     d = models.ModelDownload()
     d.start()
     st = wait(d)
-    assert st["state"] == "ready" and st["translation"] == "ready"
+    assert (st["state"], st["second"], st["translation"]) == ("ready",) * 3
     # The cached config, the README parakeet never reads and ToTTI's model card are skipped;
-    # ToTTI comes last, after what a call needs.
-    assert hub == SPEECH + TOTTI_FETCHED
+    # what a call needs comes first, then the second opinion, then ToTTI.
+    assert hub == SPEECH + SECOND + TOTTI_FETCHED
     assert st["total"] == 1000 + 50 + 2000 + models.DIARIZATION_BYTES + sum(TOTTI_FILES.values())
     assert st["done"] == st["total"] and voices == [True]
 
 
-def test_progress_is_bytes_written_not_bytes_twice(monkeypatch, hub):
-    missing(monkeypatch, voices=False)
+def test_only_the_transcription_is_downloaded_when_the_rest_is_left_out(monkeypatch, hub):
+    from parola import model_choice
+
+    missing(monkeypatch, hub, voices=False)
+    model_choice.save({"speech": WHISPER, "second": None, "translation": None})
     d = models.ModelDownload()
-    d._download()
-    assert d.done == d.total == 1000 + 50 + 2000 + sum(TOTTI_FILES.values())
+    st = d.status()
+    assert (st["second"], st["translation"]) == ("off", "off")
+    assert st["total"] == model_choice.SUGGESTED_BYTES["speech"]
+    d.start()
+    st = wait(d)
+    assert st["state"] == "ready" and hub == SPEECH
+    assert (st["second"], st["translation"]) == ("off", "off")
 
 
-def test_without_totti_on_the_hub_the_calls_still_get_their_models(monkeypatch, hub):
-    missing(monkeypatch, voices=False)
-    del hub.repos[TOTTI]  # e.g. not uploaded yet, or the Hub refuses it
+def test_a_model_of_ones_own_comes_from_its_repository(monkeypatch, hub):
+    from parola import model_choice
+
+    mine = "someone/whisper-small-it-mlx"
+    hub.repos[mine] = [
+        info("config.json", 7),
+        info("weights.npz", 300),
+        info("weights.safetensors", 400),
+        info("pytorch_model.bin", 900),
+    ]
+    monkeypatch.setattr(models, "models_ready", lambda: (mine, "weights.safetensors") in hub)
+    monkeypatch.setattr(models, "_diarization_ready", lambda: True)
+    model_choice.save({"speech": mine, "second": None, "translation": None})
+    d = models.ModelDownload()
+    assert d.status()["total"] == 0 and d.status()["sizes"]["speech"] is None  # not known yet
+    d.start()
+    st = wait(d)
+    # One weights file only, and never the PyTorch one.
+    assert st["state"] == "ready" and hub == [(mine, "config.json"), (mine, "weights.safetensors")]
+    assert st["total"] == 7 + 400
+
+
+def test_a_repository_of_another_family_is_refused(monkeypatch, hub):
+    from parola import model_choice
+
+    hub.repos["someone/not-whisper"] = [info("config.json", 7), info("model.safetensors", 300)]
+    missing(monkeypatch, hub, voices=False)
+    model_choice.save({"speech": "someone/not-whisper", "second": PARAKEET, "translation": None})
+    d = models.ModelDownload()
+    d.start()
+    st = wait(d)
+    assert st["state"] == "error" and "weights.safetensors o weights.npz" in st["message"]
+    assert st["second"] == "missing" and hub == []  # not tried: offered again with the retry
+
+
+def test_a_wrong_second_model_never_stops_the_calls(monkeypatch, hub):
+    from parola import model_choice
+
+    hub.repos["someone/not-parakeet"] = [info("config.json", 7)]
+    missing(monkeypatch, hub, voices=False)
+    model_choice.save({"speech": WHISPER, "second": "someone/not-parakeet", "translation": None})
+    monkeypatch.setattr(models, "second_ready", lambda: False)
     d = models.ModelDownload()
     d.start()
     st = wait(d)
     assert st["state"] == "ready" and hub == SPEECH
+    assert st["second"] == "error" and "model.safetensors" in st["second_message"]
+
+
+def test_progress_is_bytes_written_not_bytes_twice(monkeypatch, hub):
+    from parola import model_choice
+
+    missing(monkeypatch, hub, voices=False)
+    d = models.ModelDownload()
+    d._download(["speech", "second", "translation"], model_choice.load())
+    assert d.done == d.total == 1000 + 50 + 2000 + sum(TOTTI_FILES.values())
+
+
+def test_without_totti_on_the_hub_the_calls_still_get_their_models(monkeypatch, hub):
+    missing(monkeypatch, hub, voices=False)
+    del hub.repos[TOTTI]  # e.g. not uploaded yet, or the Hub refuses it
+    d = models.ModelDownload()
+    d.start()
+    st = wait(d)
+    assert st["state"] == "ready" and hub == SPEECH + SECOND
     assert st["translation"] == "error" and "not found" in st["translation_message"]
 
 
 def test_a_changed_totti_file_is_refused_and_removed(monkeypatch, hub):
     from parola.totti import translator
 
-    missing(monkeypatch, voices=False)
+    missing(monkeypatch, hub, voices=False)
     translator.TOTTI_SHA256["model.bin"] = "0" * 64  # the tag moved to other weights
     d = models.ModelDownload()
     d.start()
@@ -180,7 +254,7 @@ def test_an_install_with_the_speech_models_gets_totti_alone(monkeypatch, hub):
 
 
 def test_failure_can_be_retried(monkeypatch, hub):
-    missing(monkeypatch, voices=False)
+    missing(monkeypatch, hub, voices=False)
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     d = models.ModelDownload()
     d.start()
@@ -199,13 +273,27 @@ def test_ready_models_need_no_download(hub):
 
 
 def test_the_app_will_not_record_or_import_without_the_models(monkeypatch, tmp_path, hub):
-    missing(monkeypatch)
+    missing(monkeypatch, hub)
     client = TestClient(create_app(tmp_path))
     assert client.get("/api/record/status").json()["models"] == "missing"
     assert client.post("/api/record/start", json={}).status_code == 409
     r = client.post("/api/import?filename=a.wav", content=b"RIFF")
     assert r.status_code == 409
     assert client.get("/api/models").json()["state"] == "missing"
+
+
+def test_the_app_saves_a_choice_and_refuses_a_bad_one(tmp_path, hub, model_choice_file):
+    import json
+
+    client = TestClient(create_app(tmp_path))
+    r = client.post("/api/models/choice", json={"speech": "not a name", "second": None,
+                                                "translation": None})  # fmt: skip
+    assert r.status_code == 400 and "proprietario/nome" in r.json()["detail"]
+    assert not model_choice_file.exists()  # nothing written
+    r = client.post("/api/models/choice", json={"speech": WHISPER, "second": None,
+                                                "translation": TOTTI})  # fmt: skip
+    assert r.status_code == 200 and r.json()["second"] == "off"
+    assert json.loads(model_choice_file.read_text())["second"] is None
 
 
 def test_progress_follows_the_network_while_the_file_is_reassembled():

@@ -256,6 +256,22 @@ def create_app(folder: Path, session: RecordingSession | None = None,
         """The first download, only when the person asked for it in the app."""
         return models.start()
 
+    @app.post("/api/models/choice")
+    def models_choose(body: dict) -> dict:
+        """The model of each role (decision 0065): the suggested ones or any of the same family,
+        by Hugging Face name or folder. Nothing is downloaded here: that is a separate ask."""
+        from parola import model_choice
+
+        if models.downloading():
+            raise HTTPException(status_code=409, detail="Aspetta la fine del download.")
+        try:
+            model_choice.save({role: body.get(role) for role in model_choice.ROLES})
+        except model_choice.ChoiceError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        translator.forget()  # the next translation loads the model chosen now
+        dictation.forget()  # likewise the next dictation
+        return models.status()
+
     def require_models() -> None:
         # Nothing is downloaded behind the person's back: the app asks first (decision 0029).
         if models.status()["state"] != "ready":
@@ -385,9 +401,10 @@ def create_app(folder: Path, session: RecordingSession | None = None,
         if live_backend is not None:
             backend = live_backend()
         else:
+            from parola import model_choice
             from parola.asr import MLXWhisperBackend
 
-            backend = MLXWhisperBackend(vad=True)
+            backend = MLXWhisperBackend(model_choice.load()["speech"], vad=True)
         loop = SubtitleLoop(source, translator, backend, running=running,
                             lang=subtitles["lang"])  # fmt: skip
         if after is not None:

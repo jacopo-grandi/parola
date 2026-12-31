@@ -1683,11 +1683,18 @@ async function openSettings(anchor) {
                      class: st.enabled ? "checked" : "",
                      onclick: () => dictationPost({ enabled: !st.enabled }) },
         `${st.enabled ? "✓ " : ""}Tieni premuto ⌥ destro per dettare`));
+    // Without the second model, dictation runs on Whisper (decision 0065).
+    if (st.enabled && models.second !== "ready") {
+      items.push(el("span", { class: "menu-note" }, "Con Whisper, più lenta: Parakeet si aggiunge da Modelli."));
+    }
     if (st.enabled && st.missing.length) {
       items.push(el("button", { role: "menuitem", onclick: () => dictationPost({ openSettings: true }) },
         `Permessi mancanti: ${st.missing.join(", ")}…`));
     }
   }
+  // The models of each role (decision 0065): the same dialog as the first run.
+  items.push(el("div", { class: "menu-title" }, "Modelli"),
+    el("button", { role: "menuitem", onclick: () => openSetup("gear") }, "Scegli i modelli…"));
   // The Mac's default input: the microphone of the calls and of dictation.
   if (inputs) {
     items.push(el("div", { class: "menu-title" }, "Microfono del Mac"),
@@ -2196,20 +2203,35 @@ async function poll() {
   pollTimer = (pip || window).setTimeout(poll, active ? 250 : recState.listening ? 1000 : 3000);
 }
 
-// ---------------------------------------------------------------- first run: the models
+// ---------------------------------------------------------------- the models (decision 0065)
 
-// Asked once, before anything is downloaded (no network until the person says yes).
-const MODELS = [
-  ["Whisper large-v3-turbo", "La trascrizione · OpenAI, licenza MIT", "1,6 GB"],
-  ["Parakeet v3", "La seconda opinione sulle parole dubbie · NVIDIA, CC BY 4.0", "2,5 GB"],
-  ["Voci", "Chi parla quando · pyannote (MIT) e WeSpeaker (CC BY 4.0)", "33 MB"],
+// Asked before anything is downloaded (no network until the person says yes). Each role has a
+// suggested model, and any of the same family can take its place, by Hugging Face name or by a
+// folder on this Mac. Only the transcription is required: with it alone the app works at once.
+const ROLES = [
+  { key: "speech", title: "Trascrizione", name: "Whisper large-v3-turbo",
+    what: "OpenAI, licenza MIT", family: "Whisper MLX",
+    example: "mlx-community/whisper-large-v3-mlx" },
+  { key: "second", title: "Parole dubbie e dettatura", name: "Parakeet v3",
+    what: "NVIDIA, CC BY 4.0", family: "Parakeet MLX",
+    example: "mlx-community/parakeet-tdt-0.6b-v2",
+    without: "Senza, le parole dubbie le segna Whisper in base alla sua sicurezza (ne trova " +
+             "meno) e la dettatura usa Whisper, più lenta." },
+  { key: "translation", title: "Traduzione in italiano", name: "ToTTI",
+    what: "il modello di P.A.R.O.L.A., CC BY 4.0", family: "CTranslate2 da inglese a italiano",
+    example: "~/modelli/opus-mt-en-it-ct2",
+    without: "Senza, le call in inglese non hanno la traduzione." },
 ];
-// The translation rides along (decision 0064) but is never needed for a call: its own state.
-const TOTTI = ["ToTTI", "La traduzione in italiano delle call in inglese · CC BY 4.0", "91 MB"];
-const TOTTI_LATER = "tottiLater";   // "Più tardi" on ToTTI alone: not asked again
-let models = { state: "ready", translation: "ready" };
-let setupLater = false;   // "Più tardi": the calls already here can still be read
-let setupFull = false;    // the first download is running: same dialog until ToTTI is done too
+const VOICES = ["Voci", "Chi parla quando · pyannote (MIT) e WeSpeaker (CC BY 4.0)"];
+const STATE_KEY = { speech: "state", second: "second", translation: "translation" };
+// Optional models put off with "Più tardi", as "role:model": not offered again on their own.
+const MODELS_LATER = "modelsLater";
+let models = { state: "ready", second: "ready", translation: "ready", choice: {} };
+let setupMode = null;    // null (closed), "first" (first run), "gear", "offer" (one still missing)
+let setupLater = false;  // "Più tardi" on the first run: the calls already here can still be read
+let setupWatch = false;  // the person started a download: progress shown until it ends
+let draft = null;        // the choice being edited in the dialog
+let setupError = "";
 let setupTimer = null;
 const $setup = el("div", { class: "modal", hidden: true, role: "dialog", "aria-modal": "true",
                            "aria-labelledby": "setup-title" });
@@ -2218,89 +2240,263 @@ document.body.append($setup);
 function modelsReady() {
   if (models.state === "ready") return true;
   setupLater = false;
-  renderSetup();
+  openSetup("first");
   return false;
 }
 
-function tottiDeclined() {
-  try { return localStorage.getItem(TOTTI_LATER) === "1"; } catch (e) { return false; }
+function laterList() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(MODELS_LATER) || "[]"); } catch (e) { /* none */ }
+  // "Più tardi" on ToTTI alone, before the roles existed.
+  try { if (localStorage.getItem("tottiLater") === "1") list.push(`translation:${models.suggested?.translation}`); }
+  catch (e) { /* none */ }
+  return list;
 }
 
-function setupLaterClicked(speech) {
-  setupLater = true;
-  if (!speech) try { localStorage.setItem(TOTTI_LATER, "1"); } catch (e) { /* asked again */ }
+function putOff(roles) {
+  const list = [...laterList(), ...roles.map(r => `${r}:${models.choice[r]}`)];
+  try { localStorage.setItem(MODELS_LATER, JSON.stringify(list)); } catch (e) { /* asked again */ }
+}
+
+// Optional models chosen but not on disk, not put off: offered once the transcription is there.
+function missingOptional() {
+  const later = laterList();
+  return ["second", "translation"].filter(r =>
+    ["missing", "error"].includes(models[STATE_KEY[r]]) && !later.includes(`${r}:${models.choice[r]}`));
+}
+
+function anyDownloading() {
+  return Object.values(STATE_KEY).some(k => models[k] === "downloading");
+}
+
+function openSetup(mode) {
+  setupMode = mode;
+  setupError = "";
+  draft = null;
   renderSetup();
+}
+
+function closeSetup() {
+  setupMode = null;
+  setupWatch = false;
+  draft = null;
+  renderSetup();
+}
+
+function newDraft() {
+  const d = { value: {}, use: {}, editing: {} };
+  for (const r of ROLES) {
+    const chosen = models.choice?.[r.key];
+    d.value[r.key] = chosen ?? models.suggested?.[r.key] ?? "";
+    d.use[r.key] = r.key === "speech" || chosen !== null;
+    d.editing[r.key] = d.value[r.key] !== models.suggested?.[r.key];
+  }
+  return d;
+}
+
+function draftChoice() {
+  const out = {};
+  for (const r of ROLES) out[r.key] = draft.use[r.key] ? draft.value[r.key].trim() : null;
+  return out;
+}
+
+// What a role of the draft needs: nothing (off, or that model is already on this Mac) or a
+// download, with its size when it is a suggested model.
+function roleNeed(key) {
+  if (!draft.use[key]) return { off: true };
+  const value = draft.value[key].trim();
+  if (value === models.choice?.[key] && models[STATE_KEY[key]] === "ready") return { ready: true };
+  if (value.startsWith("/") || value.startsWith("~")) return { local: true };
+  return { bytes: value === models.suggested?.[key] ? models.suggested_bytes?.[key] : null };
 }
 
 function renderSetup() {
-  const st = models.state;
-  const tr = models.translation || "ready";
-  const speech = st !== "ready";
-  const downloading = st === "downloading" || tr === "downloading";
-  const offerTotti = !speech && tr !== "ready" && !tottiDeclined();
-  if (st === "downloading") setupFull = true;
-  else if (!downloading) setupFull = false;
-  $setup.hidden = !downloading && (speech ? setupLater : !offerTotti || setupLater);
-  if ($setup.hidden) return;
-  const full = speech || setupFull;
-  const list = full ? [...MODELS] : [];
-  if (tr !== "ready" || setupFull) list.push(TOTTI);
-  const intro = full
-    ? "P.A.R.O.L.A. trascrive tutto su questo Mac. Per farlo le servono i modelli di " +
-      `riconoscimento vocale e di traduzione: circa ${byteSize(models.total)}, da scaricare una volta ` +
-      "sola da Hugging Face e GitHub. Dopo, funziona senza rete."
-    : "P.A.R.O.L.A. può tradurre in italiano le call in inglese, sotto ogni battuta e nei " +
-      `sottotitoli dal vivo, con il suo modello ToTTI: ${byteSize(models.total)} da scaricare ` +
-      "una volta sola da Hugging Face. Dopo, funziona senza rete.";
-  const card = el("div", { class: "modal-card" },
-    el("h2", { id: "setup-title" }, full ? "Prima di iniziare" : "Traduzione in italiano"),
-    el("p", {}, intro),
-    el("ul", { class: "setup-models" }, ...list.map(([name, what, size]) =>
-      el("li", {}, el("span", {}, name, el("small", {}, what)), el("span", { class: "size" }, size)))));
-  if (downloading) {
-    const pct = models.total ? Math.min(99, Math.floor((models.done / models.total) * 100)) : 0;
-    const bar = el("i");
-    bar.style.width = `${pct}%`;
-    card.append(el("div", { class: "setup-bar" }, bar),
-      el("div", { class: "setup-progress" },
-         `${byteSize(models.done)} di ${byteSize(models.total)} · ${pct}%`),
-      el("p", {}, "Puoi lasciare la finestra aperta e fare altro: il download continua."));
-  } else {
-    if (st === "error") {
-      card.append(el("p", { class: "err" }, "Download non riuscito: controlla la connessione e " +
-                                            "riprova. Quello già scaricato resta."),
-                  el("p", { class: "setup-detail" }, models.message));
-    } else if (!speech && tr === "error") {
-      card.append(el("p", { class: "err" }, "La traduzione non è stata scaricata. Registrare e " +
-                                            "trascrivere funziona lo stesso."),
-                  el("p", { class: "setup-detail" }, models.translation_message));
-    }
-    const retry = st === "error" || (!speech && tr === "error");
-    card.append(el("div", { class: "modal-actions" },
-      el("button", { onclick: () => setupLaterClicked(speech) }, "Più tardi"),
-      el("button", { class: "primary", onclick: startDownload },
-         retry ? "Riprova" : speech ? "Scarica i modelli" : "Scarica ToTTI")));
+  // Opened on its own: the first run, a download still running, an optional model to offer.
+  if (!setupMode) {
+    if (anyDownloading() && setupWatch) setupMode = "first";
+    else if (models.state !== "ready" && !setupLater) setupMode = "first";
+    else if (models.state === "ready" && !anyDownloading() && missingOptional().length) setupMode = "offer";
   }
+  $setup.hidden = !setupMode;
+  if (!setupMode) return;
+  if (anyDownloading()) return renderProgress();
+  if (!draft) draft = newDraft();
+  const title = { first: "Prima di iniziare", gear: "Modelli", offer: "Modelli da completare" }[setupMode];
+  const intro = setupMode === "offer"
+    ? "Uno dei modelli scelti non è ancora su questo Mac. Puoi scaricarlo ora, sceglierne un " +
+      "altro o farne a meno."
+    : "P.A.R.O.L.A. trascrive tutto su questo Mac. Ti consigliamo questi modelli, ma puoi " +
+      "usarne altri della stessa famiglia. Si scaricano una volta sola da Hugging Face e " +
+      "GitHub; dopo funziona senza rete. Per iniziare subito basta la trascrizione: il resto " +
+      "lo aggiungi quando vuoi dall'ingranaggio.";
+  const rows = ROLES.map(r => roleRow(r, roleNeed(r.key)));
+  const card = el("div", { class: "modal-card" },
+    el("h2", { id: "setup-title" }, title),
+    el("p", {}, intro),
+    el("ul", { class: "setup-models" }, ...rows,
+       el("li", { class: "setup-role" },
+         el("div", { class: "setup-role-head" },
+           el("span", {}, VOICES[0], el("small", {}, VOICES[1])),
+           el("span", { class: "size" }, models.state === "ready" || !models.voices ? "sul Mac" : byteSize(models.voices))))));
+  if (setupError) card.append(el("p", { class: "err" }, setupError));
+  const later = setupMode === "gear" ? "Annulla" : "Più tardi";
+  card.append(el("div", { class: "modal-actions" },
+    el("button", { onclick: setupLaterClicked }, later),
+    el("button", { class: "primary", id: "setup-go", onclick: saveAndDownload }, goLabel())));
   $setup.replaceChildren(card);
 }
 
-async function startDownload() {
-  try { setModels(await postJSON("/api/models/download")); } catch (e) { toast(e.message); }
+// The primary button says what it will download. The voices come with the transcription; a
+// model of the person's own is sized only once they agree to the download (no network before).
+function goLabel() {
+  let bytes = models.state !== "ready" ? (models.voices || 0) : 0;
+  let unsized = false;
+  let toDownload = models.state !== "ready";
+  for (const r of ROLES) {
+    const need = roleNeed(r.key);
+    if (need.bytes === undefined) continue;
+    toDownload = true;
+    if (need.bytes) bytes += need.bytes; else unsized = true;
+  }
+  if (!toDownload) return "Salva";
+  const size = bytes ? byteSize(bytes) + (unsized ? " + i tuoi modelli" : "") : "";
+  return size ? `Scarica · ${size}` : "Scarica";
+}
+
+function sizeLabel(need) {
+  return need.off || need.local ? "" : need.ready ? "sul Mac" :
+         need.bytes ? byteSize(need.bytes) : "da scaricare";
+}
+
+// Typing a model name updates the labels in place: a redraw would swallow the click on the
+// button that blurred the field.
+function setupTyped(key, value) {
+  draft.value[key] = value;
+  const size = $setup.querySelector(`[data-size="${key}"]`);
+  if (size) size.textContent = sizeLabel(roleNeed(key));
+  const go = $setup.querySelector("#setup-go");
+  if (go) go.textContent = goLabel();
+}
+
+function roleRow(r, need) {
+  const optional = r.key !== "speech";
+  const state = models[STATE_KEY[r.key]];
+  const head = el("div", { class: "setup-role-head" },
+    optional
+      ? el("label", { class: "setup-check" },
+          el("input", { type: "checkbox", checked: draft.use[r.key],
+                        onchange: e => { draft.use[r.key] = e.target.checked; renderSetup(); } }),
+          el("span", {}, r.title, el("small", {}, "facoltativo")))
+      : el("span", {}, r.title, el("small", {}, "necessario")),
+    el("span", { class: "size", "data-size": r.key }, sizeLabel(need)));
+  const li = el("li", { class: "setup-role" }, head);
+  if (!draft.use[r.key]) {
+    li.append(el("p", { class: "setup-detail" }, r.without));
+    return li;
+  }
+  if (!draft.editing[r.key]) {
+    li.append(el("div", { class: "setup-model" },
+      el("span", {}, `${r.name} · ${r.what} · consigliato`),
+      el("button", { class: "link", onclick: () => { draft.editing[r.key] = true; draft.value[r.key] = ""; renderSetup();
+                                                     $setup.querySelector(`#model-${r.key}`)?.focus(); } },
+         "Usa un altro")));
+  } else {
+    li.append(el("div", { class: "setup-model" },
+      el("input", { type: "text", id: `model-${r.key}`, value: draft.value[r.key], spellcheck: "false",
+                    autocomplete: "off", placeholder: `es. ${r.example}`, "aria-label": `Modello per ${r.title}`,
+                    oninput: e => setupTyped(r.key, e.target.value) }),
+      el("button", { class: "link", onclick: () => { draft.editing[r.key] = false;
+                                                     draft.value[r.key] = models.suggested[r.key]; renderSetup(); } },
+         "Usa il consigliato")),
+      el("p", { class: "setup-detail" },
+         `Un modello ${r.family}: il nome su Hugging Face o una cartella sul Mac. La licenza la controlli tu.`));
+  }
+  if (state === "error" && draft.value[r.key].trim() === models.choice?.[r.key]) {
+    li.append(el("p", { class: "err" }, "Download non riuscito."),
+              el("p", { class: "setup-detail" }, models[r.key === "speech" ? "message" : `${r.key}_message`]));
+  }
+  return li;
+}
+
+function renderProgress() {
+  const pct = models.total ? Math.min(99, Math.floor((models.done / models.total) * 100)) : 0;
+  const bar = el("i");
+  bar.style.width = `${pct}%`;
+  const label = { ready: "pronto", downloading: "in download", error: "non riuscito",
+                  missing: "da scaricare", off: "—" };
+  const rows = ROLES.filter(r => models[STATE_KEY[r.key]] !== "off").map(r =>
+    el("li", { class: "setup-role" }, el("div", { class: "setup-role-head" },
+      el("span", {}, r.title, el("small", {}, modelLabel(r))),
+      el("span", { class: "size" }, label[models[STATE_KEY[r.key]]] || ""))));
+  const speechReady = models.state === "ready";
+  const card = el("div", { class: "modal-card" },
+    el("h2", { id: "setup-title" }, "Download dei modelli"),
+    el("ul", { class: "setup-models" }, ...rows),
+    el("div", { class: "setup-bar" }, bar),
+    el("div", { class: "setup-progress" }, `${byteSize(models.done)} di ${byteSize(models.total)} · ${pct}%`),
+    el("p", {}, speechReady
+      ? "La trascrizione è pronta: puoi già registrare. Il resto continua in background."
+      : "Puoi lasciare la finestra aperta e fare altro: il download continua."));
+  if (speechReady) card.append(el("div", { class: "modal-actions" }, el("button", { onclick: closeSetup }, "Chiudi")));
+  $setup.replaceChildren(card);
+}
+
+function modelLabel(r) {
+  const spec = models.choice?.[r.key];
+  if (!spec || spec === models.suggested?.[r.key]) return r.name;
+  return spec.replace(/\/+$/, "").split("/").pop();
+}
+
+function setupLaterClicked() {
+  // Not offered again on its own: the first run for this session, an optional model for good
+  // (the gear can still add it).
+  if (models.state !== "ready") setupLater = true;
+  putOff(missingOptional());
+  closeSetup();
+}
+
+async function saveAndDownload() {
+  setupError = "";
+  const empty = ROLES.find(r => draft.use[r.key] && !draft.value[r.key].trim());
+  if (empty) {
+    setupError = `Scrivi il modello per ${empty.title.toLowerCase()}` +
+                 (empty.key === "speech" ? "." : ", o togli la spunta.");
+    return renderSetup();
+  }
+  try {
+    let st = await postJSON("/api/models/choice", draftChoice());
+    if (Object.values(STATE_KEY).some(k => ["missing", "error"].includes(st[k]))) {
+      setupWatch = true;
+      st = await postJSON("/api/models/download");
+    }
+    draft = null;
+    if (!Object.values(STATE_KEY).some(k => st[k] === "downloading")) setupMode = null;
+    setModels(st);
+  } catch (e) {
+    setupError = e.message;
+    renderSetup();
+  }
 }
 
 function setModels(st) {
-  const was = models.state;
-  const wasTr = models.translation;
+  const was = models;
   models = st;
   renderSetup();
-  if (was === "downloading" && st.state === "ready") toast("Modelli pronti: puoi registrare.");
-  else if (wasTr === "downloading" && st.translation === "ready") {
+  if (was.state === "downloading" && st.state === "ready") toast("Trascrizione pronta: puoi registrare.");
+  if (was.second === "downloading" && st.second === "ready") toast("Parole dubbie e dettatura pronte.");
+  if (was.translation === "downloading" && st.translation === "ready") {
     toast("Traduzione pronta: nelle call in inglese c'è il pulsante IT.");
   }
-  clearTimeout(setupTimer);
-  if (st.state === "downloading" || st.translation === "downloading") {
-    setupTimer = setTimeout(pollModels, 1000);
+  for (const r of ROLES) {
+    const k = STATE_KEY[r.key];
+    if (was[k] === "downloading" && st[k] === "error" && $setup.hidden) {
+      toast(`Il modello per ${r.title.toLowerCase()} non è stato scaricato.`,
+            { label: "Vedi", run: () => openSetup("gear") });
+    }
   }
+  if (setupWatch && !anyDownloading()) setupWatch = false;
+  clearTimeout(setupTimer);
+  if (anyDownloading()) setupTimer = setTimeout(pollModels, 1000);
 }
 
 async function pollModels() {
